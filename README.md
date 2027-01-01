@@ -60,8 +60,8 @@ the paper for more.
 | n | jseries (hybrid, 1 thread) | jcoeff (Kaneko, 2 threads) |
 |---|---|---|
 | 10⁸ | 3.7 s, 31 MB | — |
-| 10⁹ | 34 s, 34 MB | — |
-| 10⁷ + 19 | 4.1 s, 860 MB | 8.2 s, 20 MB |
+| 10⁹ | 34 s, 34 MB | 2971 s, 39 MB |
+| 10⁷ + 19 | 3.8 s, 860 MB | 9.0 s, 48 MB |
 | 10⁸ + 7 | more than 7 GB | 148 s, 39 MB |
 
 ## Data
