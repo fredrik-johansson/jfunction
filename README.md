@@ -27,7 +27,10 @@ https://arxiv.org/abs/2011.14671 (first version) and [`paper/`](paper/)
       n c(n) = Σ_{r∈Z} t(n − r²) + Σ_{r≥1 odd} ((−1)ⁿ t(4n − r²) − t(16n − r²)),
 
   with the traces t(d) of j − 744 over the quadratic forms of discriminant
-  −d evaluated numerically in ball arithmetic.  c(n) for every n in time
+  −d evaluated numerically in ball arithmetic (the singular moduli and the
+  tails of their q-series, with a rigorous truncation bound; nothing
+  depends on the accuracy of the C library's math functions).  c(n) for
+  every n in time
   n^(1+o(1)) and memory O(√n log n) bits, with no residue and no
   truncation bound; multithreaded.
 

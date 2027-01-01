@@ -19,8 +19,17 @@
     X = pi sqrt(d)/a >= pi sqrt(3), theta = pi b/a, q = e^{-X - i theta}.
     The first term is evaluated in balls: in batches of 1- to 4-double
     balls (the gr dfloat contexts, as in FLINT's HRR) when it fits, else in
-    arb; the tail (|tail| < 1000) in double precision, accumulated in fixed
-    point with an error bound.  The sum of everything is a ball whose
+    arb.  The tail is Re sum_k c(k) q^k = sum_k c(k) r^k T_k(cos theta),
+    r = e^{-X}, evaluated in double balls by the recurrence of the Chebyshev
+    polynomials, in batches by the number of terms K; the remainder after K
+    terms is bounded by r^{K+1} rem(K), where for r <= r0 = 1/230 (which
+    holds since X >= pi sqrt(3) and e^{pi sqrt 3} > 230), by positivity,
+
+        sum_{k>K} c(k) r^k <= (r/r0)^{K+1} sum_{k>K} c(k) r0^k
+                            = r^{K+1} r0^{-K-1} (j(r0) - 1/r0 - 744 - sum_{k<=K} c(k) r0^k),
+
+    with j(r0) in arb.  Everything is in balls, so the only assumption is
+    that the arithmetic is IEEE; the sum of everything is a ball whose
     radius is checked to leave a unique integer after the division by n.
 
     Threads take ranges of a.
@@ -39,6 +48,8 @@
 #include "flint/fmpz_poly.h"
 #include "flint/fmpz_vec.h"
 #include "flint/arb.h"
+#include "flint/acb.h"
+#include "flint/acb_modular.h"
 #include "flint/gr.h"
 #include "flint/gr_vec.h"
 #include "flint/dfloat.h"
@@ -56,8 +67,9 @@ now(void)
 /* --- the first coefficients of j, for the tail ------------------------ */
 
 #define NJ 24
-static double jc[NJ + 1];
-static double jlog2[NJ + 1];    /* log2 c(k) */
+static fmpz jcz[NJ + 1];        /* c(k), exactly */
+static double jlog2[NJ + 1];    /* log2 c(k), only to choose the number of terms */
+static mag_struct jrem[NJ + 1]; /* rem(K), see above */
 
 /* c(1..L) by power series: j = E4^3 / (q prod (1 - q^k)^24) */
 static void
@@ -102,29 +114,59 @@ jcoeffs(fmpz * c, slong L)
     fmpz_poly_clear(P);
 }
 
-/* Re sum_{k>=1} c(k) q^k, q = e^{-X} e^{-i theta}, theta = pi b/a; X >= pi sqrt(3).
-   Terms are added while c(k) e^{-kX} >= 2^-40; with |q| <= e^{-pi sqrt 3} < 0.0044
-   the remainder is below 2^-40 too, and the rounding errors of at most 3 NJ
-   operations on terms below 900 are below 2^-36.  So |error| < 2^-35. */
-#define TAIL_ERR_LOG2 (-35)
-static inline double
-tail(double X, double b, double a)
+/* the number of terms of the tail: the remainder is about c(K+1) e^{-(K+1) X},
+   made below 2^-TAIL_BITS (the choice is heuristic; the bound is rigorous) */
+#define TAIL_BITS 30
+static inline int
+tail_terms(double X)
 {
-    double r = exp(-X), th = M_PI * b / a;
-    double cr = cos(th), sr = sin(th);
-    /* q = r (cos th - i sin th) */
-    double qr = r * cr, qi = -r * sr, pr = qr, pi_ = qi, s = 0.0;
-    double lr = -X * 1.4426950408889634;
-    for (int k = 1; k <= NJ; k++)
+    double lx = X * 1.4426950408889634;
+    int K = 0;
+    while (K < NJ && jlog2[K + 1] - (K + 1) * lx >= -TAIL_BITS)
+        K++;
+    return K;
+}
+
+/* rem(K) = r0^{-K-1} (j(r0) - 1/r0 - 744 - sum_{k<=K} c(k) r0^k), r0 = 1/230 */
+static void
+tail_constants(void)
+{
+    slong prec = 512;
+    acb_t tau, J;
+    arb_t s, t, p;
+    acb_init(tau); acb_init(J);
+    arb_init(s); arb_init(t); arb_init(p);
+    /* q = e^{2 pi i tau} = 1/230: tau = i log(230)/(2 pi) */
+    arb_set_ui(t, 230);
+    arb_log(t, t, prec);
+    arb_const_pi(p, prec);
+    arb_mul_2exp_si(p, p, 1);
+    arb_div(acb_imagref(tau), t, p, prec);
+    acb_modular_j(J, tau, prec);
+    arb_sub_ui(s, acb_realref(J), 230 + 744, prec);   /* sum_{k>=1} c(k) r0^k */
+    arb_one(p);                                        /* r0^k */
+    for (int K = 0; K <= NJ; K++)
     {
-        if (jlog2[k] + k * lr < -40)
-            break;
-        s += jc[k] * pr;
-        double t = pr * qr - pi_ * qi;
-        pi_ = pr * qi + pi_ * qr;
-        pr = t;
+        if (K > 0)
+        {
+            arb_div_ui(p, p, 230, prec);
+            arb_mul_fmpz(t, p, jcz + K, prec);
+            arb_sub(s, s, t, prec);
+        }
+        /* rem(K) = s 230^{K+1} */
+        arb_set_ui(t, 230);
+        arb_pow_ui(t, t, K + 1, prec);
+        arb_mul(t, t, s, prec);
+        if (!arb_is_positive(t))
+        {
+            fprintf(stderr, "jcoeff: tail constant %d not positive\n", K);
+            abort();
+        }
+        mag_init(jrem + K);
+        arb_get_mag(jrem + K, t);
     }
-    return s;
+    acb_clear(tau); acb_clear(J);
+    arb_clear(s); arb_clear(t); arb_clear(p);
 }
 
 /* --- per-thread state ------------------------------------------------- */
@@ -147,9 +189,14 @@ typedef struct
     mp_real_struct * costab;    /* cos(pi b/a), b = 0..a/2, for the current a */
     slong costab_a, costab_alloc, costab_n;
     slong nmax;                 /* the largest discriminant, 16 n */
-    __int128 tailfix;           /* the tail, times 2^40, rounded */
+    /* the tail queues, by the number of terms K = 0..NJ: d, b, a, cf, |cf| */
+    double * td[NJ + 1], * tb[NJ + 1], * ta[NJ + 1], * tc[NJ + 1], * tac[NJ + 1];
+    slong tm[NJ + 1];
+    gr_ptr TV;                  /* work vectors of the tail, double balls: 10 CHUNK + 2 */
+    gr_ptr JC;                  /* c(1..NJ), double balls */
+    arb_t tacc;                 /* the tail */
+    mag_t terr;                 /* bound on its remainders */
     long nforms, nlevel[LEVELS + 2];
-    double tailerr;             /* bound on |error| of tailfix / 2^40, in units of 2^-35 */
     arb_t t, u;
     fmpq_t f;
 }
@@ -169,6 +216,20 @@ worker_init(worker_t * W)
         W->cf[L] = flint_malloc(CHUNK * sizeof(double));
         W->V[L] = gr_heap_init_vec(4 * CHUNK + 2, W->ctx[L]);
     }
+    for (int K = 0; K <= NJ; K++)
+    {
+        W->td[K] = flint_malloc(CHUNK * sizeof(double));
+        W->tb[K] = flint_malloc(CHUNK * sizeof(double));
+        W->ta[K] = flint_malloc(CHUNK * sizeof(double));
+        W->tc[K] = flint_malloc(CHUNK * sizeof(double));
+        W->tac[K] = flint_malloc(CHUNK * sizeof(double));
+    }
+    W->TV = gr_heap_init_vec(10 * CHUNK + 2, W->ctx[1]);
+    W->JC = gr_heap_init_vec(NJ + 1, W->ctx[1]);
+    for (int k = 1; k <= NJ; k++)
+        GR_MUST_SUCCEED(gr_set_fmpz(GR_ENTRY(W->JC, k, W->ctx[1]->sizeof_elem), jcz + k, W->ctx[1]));
+    arb_init(W->tacc);
+    mag_init(W->terr);
     arb_init(W->acc);
     for (int k = 0; k < 48; k++) mp_real_init(W->accs + k);
     mp_real_init(W->mt); mp_real_init(W->mu);
@@ -184,8 +245,18 @@ worker_clear(worker_t * W)
     {
         flint_free(W->x[L]); flint_free(W->bn[L]); flint_free(W->an[L]); flint_free(W->cf[L]);
         gr_heap_clear_vec(W->V[L], 4 * CHUNK + 2, W->ctx[L]);
-        gr_ctx_clear(W->ctx[L]);
     }
+    for (int K = 0; K <= NJ; K++)
+    {
+        flint_free(W->td[K]); flint_free(W->tb[K]); flint_free(W->ta[K]);
+        flint_free(W->tc[K]); flint_free(W->tac[K]);
+    }
+    gr_heap_clear_vec(W->TV, 10 * CHUNK + 2, W->ctx[1]);
+    gr_heap_clear_vec(W->JC, NJ + 1, W->ctx[1]);
+    for (int L = 1; L <= LEVELS; L++)
+        gr_ctx_clear(W->ctx[L]);
+    arb_clear(W->tacc);
+    mag_clear(W->terr);
     gr_ctx_clear(W->dctx);
     arb_clear(W->acc);
     for (int k = 0; k < 48; k++) mp_real_clear(W->accs + k);
@@ -261,6 +332,150 @@ flush(worker_t * W, int L)
     W->m[L] = 0;
 }
 
+/* the tail queue K: sum cf sum_{k<=K} c(k) r^k T_k(cos(pi b/a)) into W->tacc,
+   and sum |cf| r^{K+1} rem(K) into W->terr */
+static void
+tail_flush(worker_t * W, int K)
+{
+    slong m = W->tm[K], sz;
+    gr_ctx_struct * ctx = W->ctx[1];
+    gr_ptr R, C, A, B, U0, U1, U2, S, P, T, pi, tot;
+    int status = GR_SUCCESS;
+    if (m == 0)
+        return;
+    sz = ctx->sizeof_elem;
+    R = W->TV;
+    C = E(W->TV, CHUNK);
+    A = E(W->TV, 2 * CHUNK);
+    B = E(W->TV, 3 * CHUNK);
+    U0 = E(W->TV, 4 * CHUNK);
+    U1 = E(W->TV, 5 * CHUNK);
+    U2 = E(W->TV, 6 * CHUNK);
+    S = E(W->TV, 7 * CHUNK);
+    P = E(W->TV, 8 * CHUNK);
+    T = E(W->TV, 9 * CHUNK);
+    pi = E(W->TV, 10 * CHUNK);
+    tot = E(W->TV, 10 * CHUNK + 1);
+
+    /* r = e^{-pi sqrt(d)/a}, C = cos(pi b/a) */
+    status |= gr_pi(pi, ctx);
+    status |= _gr_vec_set_other(R, W->td[K], W->dctx, m, ctx);
+    status |= _gr_vec_sqrt(R, R, m, ctx);
+    status |= _gr_vec_mul_scalar(R, R, m, pi, ctx);
+    status |= _gr_vec_set_other(T, W->ta[K], W->dctx, m, ctx);
+    status |= _gr_vec_div(R, R, T, m, ctx);
+    status |= _gr_vec_neg(R, R, m, ctx);
+    status |= _gr_vec_exp(R, R, m, ctx);
+    status |= _gr_vec_set_other(C, W->tb[K], W->dctx, m, ctx);
+    status |= _gr_vec_div(C, C, T, m, ctx);
+    status |= _gr_vec_mul_scalar(C, C, m, pi, ctx);
+    status |= _gr_vec_cos(C, C, m, ctx);
+
+    /* P = r^{K+1} */
+    status |= _gr_vec_set(P, R, m, ctx);
+    if (K >= 1)
+    {
+        /* U_k = r^k T_k(c): U_1 = r c, U_{k+1} = 2 r c U_k - r^2 U_{k-1}, U_0 = 1 */
+        status |= _gr_vec_mul(U1, R, C, m, ctx);
+        status |= _gr_vec_mul_scalar(S, U1, m, E(W->JC, 1), ctx);
+        if (K >= 2)
+        {
+            status |= _gr_vec_add(A, U1, U1, m, ctx);
+            status |= _gr_vec_mul(B, R, R, m, ctx);
+            status |= _gr_vec_mul(U0, A, U1, m, ctx);        /* U_2, into U0 */
+            status |= _gr_vec_sub(U0, U0, B, m, ctx);
+            status |= _gr_vec_addmul_scalar(S, U0, m, E(W->JC, 2), ctx);
+            status |= _gr_vec_mul(P, P, R, m, ctx);
+            {
+                gr_ptr u1 = U0, u0 = U1, u2 = U2, tp;      /* u1 = U_2, u0 = U_1 */
+                for (int k = 3; k <= K; k++)
+                {
+                    status |= _gr_vec_mul(u2, A, u1, m, ctx);
+                    status |= _gr_vec_mul(T, B, u0, m, ctx);
+                    status |= _gr_vec_sub(u2, u2, T, m, ctx);
+                    status |= _gr_vec_addmul_scalar(S, u2, m, E(W->JC, k), ctx);
+                    status |= _gr_vec_mul(P, P, R, m, ctx);
+                    tp = u0; u0 = u1; u1 = u2; u2 = tp;
+                }
+            }
+        }
+        status |= _gr_vec_mul(P, P, R, m, ctx);
+        /* the terms */
+        status |= _gr_vec_set_other(T, W->tc[K], W->dctx, m, ctx);
+        status |= gr_zero(tot, ctx);
+        status |= _gr_vec_dot(tot, tot, 0, S, T, m, ctx);
+        arb_set_dfloat_ball(W->t, (const double *) tot, 1);
+        arb_add(W->tacc, W->tacc, W->t, 128);
+    }
+    /* the remainders */
+    status |= _gr_vec_set_other(T, W->tac[K], W->dctx, m, ctx);
+    status |= gr_zero(tot, ctx);
+    status |= _gr_vec_dot(tot, tot, 0, P, T, m, ctx);
+    if (status != GR_SUCCESS)
+    {
+        fprintf(stderr, "jcoeff: tail batch failed (K = %d)\n", K);
+        abort();
+    }
+    arb_set_dfloat_ball(W->t, (const double *) tot, 1);
+    {
+        mag_t e;
+        mag_init(e);
+        arb_get_mag(e, W->t);
+        mag_mul(e, e, jrem + K);
+        mag_add(W->terr, W->terr, e);
+        mag_clear(e);
+    }
+    W->tm[K] = 0;
+}
+
+/* the tail of one form in arb (for the forms done in arb): cf = c6/6 */
+static void
+tail_arb(worker_t * W, slong d, slong a, slong b, slong c6, int K)
+{
+    slong prec = 64;
+    arb_t r, c, A, B, u0, u1, u2, S, t;
+    arb_init(r); arb_init(c); arb_init(A); arb_init(B);
+    arb_init(u0); arb_init(u1); arb_init(u2); arb_init(S); arb_init(t);
+    arb_sqrt_ui(r, (ulong) d, prec);
+    arb_const_pi(t, prec);
+    arb_mul(r, r, t, prec);
+    arb_div_ui(r, r, (ulong) a, prec);
+    arb_neg(r, r);
+    arb_exp(r, r, prec);
+    fmpq_set_si(W->f, b, a);
+    arb_cos_pi_fmpq(c, W->f, prec);
+    /* S = sum_{k<=K} c(k) U_k; t = r^{K+1} */
+    arb_one(u0);
+    arb_mul(u1, r, c, prec);
+    arb_mul_2exp_si(A, u1, 1);
+    arb_mul(B, r, r, prec);
+    arb_set(t, r);
+    for (int k = 1; k <= K; k++)
+    {
+        arb_addmul_fmpz(S, u1, jcz + k, prec);
+        arb_mul(u2, A, u1, prec);
+        arb_submul(u2, B, u0, prec);
+        arb_swap(u0, u1);
+        arb_swap(u1, u2);
+        arb_mul(t, t, r, prec);
+    }
+    arb_mul_si(S, S, c6, prec);
+    arb_div_ui(S, S, 6, prec);
+    arb_add(W->tacc, W->tacc, S, 128);
+    {
+        mag_t e;
+        mag_init(e);
+        arb_get_mag(e, t);
+        mag_mul(e, e, jrem + K);
+        mag_mul_ui(e, e, (ulong) FLINT_ABS(c6));
+        mag_div_ui(e, e, 6);
+        mag_add(W->terr, W->terr, e);
+        mag_clear(e);
+    }
+    arb_clear(r); arb_clear(c); arb_clear(A); arb_clear(B);
+    arb_clear(u0); arb_clear(u1); arb_clear(u2); arb_clear(S); arb_clear(t);
+}
+
 #undef E
 
 /* the bits of e^X */
@@ -290,12 +505,23 @@ add_form(worker_t * W, slong d, slong a, slong b, double cf)
         bb = a - bb;
         s = -s;
     }
-    /* the tail */
+    /* the tail: in double balls, or in arb where cf is not exact (thirds) */
     {
-        double tl = tail(X, (double) b, (double) a) * cf;
-        double sc = ldexp(tl, 40);
-        W->tailfix += (__int128) llround(sc);
-        W->tailerr += fabs(cf);
+        int K = tail_terms(X);
+        if (cf != floor(cf * 2 + 0.5) / 2)
+            tail_arb(W, d, a, b, (slong) llround(cf * 6), K);
+        else
+        {
+            slong i = W->tm[K];
+            W->td[K][i] = (double) d;
+            W->tb[K][i] = (double) b;
+            W->ta[K][i] = (double) a;
+            W->tc[K][i] = cf;
+            W->tac[K][i] = fabs(cf);
+            W->tm[K] = i + 1;
+            if (i + 1 == CHUNK)
+                tail_flush(W, K);
+        }
     }
     slong prec = 0;
     int L = level_for(X, &prec);
@@ -464,6 +690,8 @@ thread_main(void * arg)
     }
     for (int L = 1; L <= LEVELS; L++)
         flush(W, L);
+    for (int K = 0; K <= NJ; K++)
+        tail_flush(W, K);
     flint_free(head);
     flint_free(nxt);
     return NULL;
@@ -502,8 +730,6 @@ jcoeff(fmpz_t res, slong n, int threads, int verbose)
     arb_init(t);
     {
         long nf = 0, nl[LEVELS + 2] = { 0 };
-        __int128 tf = 0;
-        double te = 0.0;
         for (int i = 0; i < threads; i++)
         {
             arb_add(S, S, W[i].acc, prec);
@@ -512,24 +738,24 @@ jcoeff(fmpz_t res, slong n, int threads, int verbose)
                 mp_real_get_arb(t, W[i].accs + k);
                 arb_add(S, S, t, prec);
             }
-            tf += W[i].tailfix;
-            te += W[i].tailerr;
+            arb_add(S, S, W[i].tacc, prec);
+            arb_add_error_mag(S, W[i].terr);
             nf += W[i].nforms;
             for (int L = 0; L <= LEVELS; L++)
                 nl[L] += W[i].nlevel[L];
         }
-        /* the tail: tf / 2^40, error (te 2^-35 + nforms 2^-41) */
+        if (verbose)
         {
-            fmpz_t z;
-            fmpz_init(z);
-            ulong lo = (ulong) tf, hi = (ulong) (tf >> 64);
-            fmpz_set_signed_uiui(z, hi, lo);
-            arb_set_fmpz(t, z);
-            arb_mul_2exp_si(t, t, -40);
-            arb_add_error_2exp_si(t, (slong) ceil(log2(te + 1.0)) + TAIL_ERR_LOG2);
-            arb_add_error_2exp_si(t, (slong) ceil(log2(nf + 1.0)) - 41);
-            arb_add(S, S, t, prec);
-            fmpz_clear(z);
+            mag_t e, r;
+            mag_init(e); mag_init(r);
+            for (int i = 0; i < threads; i++)
+            {
+                mag_add(e, e, W[i].terr);
+                mag_add(r, r, arb_radref(W[i].tacc));
+            }
+            flint_printf("  tail: remainder bound %.3g, rounding radius %.3g (budget n/2 = %.3g)\n",
+                         mag_get_d(e), mag_get_d(r), 0.5 * n);
+            mag_clear(e); mag_clear(r);
         }
         if (verbose)
             flint_printf("  forms: %ld (double %ld, 2-double %ld, 3-double %ld, 4-double %ld, arb %ld)\n",
@@ -603,9 +829,10 @@ main(int argc, char ** argv)
         jcoeffs(c, L);
         for (int k = 1; k <= NJ; k++)
         {
-            jc[k] = fmpz_get_d(c + k);
-            jlog2[k] = log2(jc[k]);
+            fmpz_init_set(jcz + k, c + k);
+            jlog2[k] = log2(fmpz_get_d(c + k));
         }
+        tail_constants();
         fmpz_init(v);
         int ok = jcoeff(v, n, threads, !quiet);
         if (!ok)

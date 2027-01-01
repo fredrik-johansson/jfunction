@@ -509,17 +509,39 @@ quadruples of doubles (FLINT's \texttt{dfloat} ball contexts, with
 vectorised $\exp$ and $\cos$).  The others, with up to
 $4\pi\sqrt n/\log 2$ bits, are evaluated in multiple-precision ball
 arithmetic, with $\cos(\pi b/a)$ tabulated once for each $a$.
-\item The tail $\operatorname{Re}\sum_{k \ge 1} c_k q^k$ is below $1000$
-in absolute value, because $|q| \le e^{-\pi\sqrt 3} < 0.0044$.  It is evaluated
-in double precision with the first $24$ coefficients $c_k$, truncated when
-$c_k |q|^k < 2^{-40}$, and accumulated in $128$-bit fixed point.  The error
-per form is below $2^{-35}$ provided the C library's $\exp$, $\cos$ and
-$\sin$ are accurate to within $2^{20}$ units in the last place.  The GNU C
-library aims at errors of a few units, and its test suite flags errors
-above $9$ units \cite{glibc}; for detailed measurements see
-\cite{GIMZ2025}.  This is the only assumption that is not checked by the
-computation.
+\item The tail.  With $r = e^{-X}$ and $\theta = \pi b/a$,
+\[
+\operatorname{Re}\sum_{k \ge 1} c_k q^k = \sum_{k\ge1} c_k u_k,
+\qquad u_k = r^k T_k(\cos\theta),
+\]
+with $T_k$ the Chebyshev polynomials, so $u_0 = 1$, $u_1 = r\cos\theta$ and
+$u_{k+1} = 2r\cos\theta\, u_k - r^2 u_{k-1}$.  Since $c_k > 0$ and
+$r \le e^{-\pi\sqrt 3} < r_0 = 1/230$, the remainder after $K$ terms
+satisfies
+\[
+\Bigl|\sum_{k>K} c_k u_k\Bigr| \le \sum_{k>K} c_k r^k
+\le \Bigl(\frac{r}{r_0}\Bigr)^{K+1}\sum_{k>K} c_k r_0^k = r^{K+1}\rho_K,
+\]
+\[
+\rho_K = r_0^{-K-1}\Bigl(j_0 - 230 - 744 - \sum_{k=1}^K c_k r_0^k\Bigr),
+\]
+where $j_0 = j(\tau_0)$ at the $\tau_0 = i\log(230)/(2\pi)$ with
+$e^{2\pi i\tau_0} = r_0$, computed once with \texttt{acb\_modular\_j}.
+The implementation takes $K$ so that $c_{K+1}r^{K+1}$ is about $2^{-30}$
+(at most $11$ terms), groups the forms by $K$, and evaluates the
+tails in batches in the ball context of one double, with the $c_k$
+entered as balls; the sums of $|w_Q^{-1}|\, r^{K+1}\rho_K$ over each batch
+are added to the radius.  The few forms of weight $1/3$, whose coefficient
+is not a double, are done in \texttt{arb}.  At $n = 10^7+19$ the
+remainder bounds add up to $0.005$ and the rounding radii to
+$3\cdot 10^{-5}$, against the margin $n/2$.
 \end{itemize}
+All of this is rigorous ball arithmetic: the \texttt{dfloat} contexts
+evaluate $\exp$ and $\cos$ with their own kernels and precomputed error
+bounds rather than with the C library, and return balls that are valid
+also in the cases of underflow.  Floating-point arithmetic is only
+assumed to follow IEEE~754, and the double-precision estimates of $X$ and
+of $\log_2 c_k$ only choose the precision and the number of terms.
 The sum of all terms is a ball containing $n c_n$; after division by $n$ it
 must contain a unique integer, which is $c_n$ (otherwise the program
 reports failure, which has not happened).
@@ -534,7 +556,7 @@ There are $O(n\log\log n)$ classes.  A class with first coefficient $a$
 needs precision $O(\sqrt n/a + \log n)$; with quasi-linear arithmetic and
 elementary functions, its principal part costs $O((\sqrt n/a)
 \log^{O(1)} n)$ plus $O(\log^{O(1)} n)$, and its tail $O(1)$ operations on
-doubles (or, rigorously, on $O(\log n)$-bit balls).  There are
+balls of $O(\log n)$ bits (one double suffices in practice).  There are
 $O(\sqrt n\, 2^{\omega(a)})$ classes with first coefficient $a$, so the
 principal parts cost
 \[

@@ -35,12 +35,6 @@ David Feldman.
   coefficients?
 \newblock \url{https://mathoverflow.net/q/377061}, 2020.
 
-\bibitem{GIMZ2025}
-Brian Gladman, Vincenzo Innocente, John Mather, and Paul Zimmermann.
-\newblock Accuracy of mathematical functions in single, double, double
-  extended, and quadruple precision, 2025.
-\newblock Preprint, \url{https://hal.science/hal-03141101}.
-
 \bibitem{Gonzalez2022}
 Oscar~E. Gonz\'alez.
 \newblock Effective estimates for the smallest parts function.
@@ -133,12 +127,6 @@ Andrew Sills.
 {The FLINT team}.
 \newblock {FLINT}: {F}ast {L}ibrary for {N}umber {T}heory, 2026.
 \newblock Version 3.7-dev, \url{https://flintlib.org}.
-
-\bibitem{glibc}
-{The GNU C Library}.
-\newblock Errors in math functions.
-\newblock The GNU C Library Reference Manual,
-  \url{https://sourceware.org/glibc/manual/latest/html_node/Errors-in-Math-Functions.html}.
 
 \bibitem{whiteman1945note}
 Albert~Leon Whiteman.
