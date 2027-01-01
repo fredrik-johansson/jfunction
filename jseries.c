@@ -1,29 +1,69 @@
 /*
-Code for computing coefficients in the j-function.
+    jseries: isolated coefficients c(n) of
 
-This is ad-hoc for now; with some cleanup, could be merged
-into Flint and Arb.
+        j(tau) = 1/q + 744 + sum_{n >= 1} c(n) q^n
+
+    by the power series (over Z or modulo primes) or by the hybrid
+    numerical-modular algorithm: a residue r = c(n) mod M from congruences
+    (or a power series modulo a prime) together with the
+    Petersson-Rademacher series
+
+        c(n) = (2 pi / sqrt(n)) sum_{k >= 1} S(n, -1; k)/k I_1(4 pi sqrt(n)/k),
+
+    summed until the truncation error is below M/2.
+
+    Optionally (referee's suggestion) the terms k > N whose largest prime
+    factor exceeds Q are not computed but bounded, term by term, with the
+    Weil bound for the prime part; the summation then continues past the
+    usual cutoff until the skipped terms plus the tail bound are below M/2.
+
+    Requires FLINT 3.x (with arb).
 */
 
-#include "flint/profiler.h"
-#include "flint/nmod_poly.h"
-#include "arb.h"
-#include "arb_hypgeom.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <math.h>
+#include <time.h>
+#include "flint/flint.h"
+#include "flint/ulong_extras.h"
+#include "flint/fmpz.h"
+#include "flint/fmpq.h"
+#include "flint/fmpz_vec.h"
+#include "flint/fmpz_poly.h"
+#include "flint/nmod_vec.h"
+#include "flint/nmod_poly.h"
+#include "flint/arb.h"
+#include "flint/acb.h"
+#include "flint/arb_hypgeom.h"
 
+static double
+now(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec + 1e-9 * t.tv_nsec;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Power series                                                           */
+/* ---------------------------------------------------------------------- */
+
+/* the first N coefficients of prod (1 - q^k)^4 = P R, with the pentagonal
+   series P and Jacobi's series R = sum (-1)^k (2k+1) q^{k(k+1)/2} */
 static void
-_eta_four(mp_ptr c, slong N, nmod_t mod)
+_eta_four(nn_ptr c, slong N, nmod_t mod)
 {
     slong k1, n1, k2, n2;
-    mp_limb_t v, two;
+    ulong v, two;
 
     _nmod_vec_zero(c, N);
     two = 2 % mod.n;
 
-    /* P * R */
+    /* the terms of P with exponent k(3k-1)/2, k >= 0, times R */
     for (k1 = 0, n1 = 0; n1 < N; n1 += 3 * k1 + 1, k1++)
     {
-        for (k2 = 0, n2 = 0, v = 1; n1 + n2 < N; )
+        for (k2 = 0, n2 = 0, v = 1 % mod.n; n1 + n2 < N; )
         {
             if ((k1 + k2) % 2)
                 c[n1 + n2] = nmod_sub(c[n1 + n2], v, mod);
@@ -36,10 +76,10 @@ _eta_four(mp_ptr c, slong N, nmod_t mod)
         }
     }
 
-    /* Q * R */
+    /* the terms with exponent k(3k+1)/2, k >= 1, times R */
     for (k1 = 1, n1 = 2; n1 < N; n1 += 3 * k1 + 2, k1++)
     {
-        for (k2 = 0, n2 = 0, v = 1; n1 + n2 < N; )
+        for (k2 = 0, n2 = 0, v = 1 % mod.n; n1 + n2 < N; )
         {
             if ((k1 + k2) % 2)
                 c[n1 + n2] = nmod_sub(c[n1 + n2], v, mod);
@@ -53,17 +93,19 @@ _eta_four(mp_ptr c, slong N, nmod_t mod)
     }
 }
 
+/* the coefficients of q j(tau) = (E4 / phi^8)^3 modulo mod.n, phi = prod (1 - q^k);
+   a[i] = c(i - 1).  With last_only, only a[len - 1] is computed. */
 void
-_nmod_poly_j_series(mp_ptr a, slong len, int last_only, nmod_t mod)
+_nmod_poly_j_series(nn_ptr a, slong len, int last_only, nmod_t mod)
 {
-    mp_ptr b, t, u;
+    nn_ptr t, u;
     slong i, j;
-    mp_limb_t d, d2, d3, q;
+    ulong d, d2, d3;
 
     t = _nmod_vec_init(len);
 
-    /* t = eta^-8 */
-    _eta_four(t, len, mod);    
+    /* t = phi^-8 */
+    _eta_four(t, len, mod);
     _nmod_poly_mullow(a, t, len, t, len, len, mod);
     _nmod_poly_inv_series(t, a, len, len, mod);
 
@@ -78,12 +120,12 @@ _nmod_poly_j_series(mp_ptr a, slong len, int last_only, nmod_t mod)
         for (j = i; j < len; j += i)
             a[j] = nmod_add(a[j], d3, mod);
     }
-    a[0] = 1;
+    a[0] = 1 % mod.n;
     _nmod_vec_scalar_mul_nmod(a + 1, a + 1, len - 1, 240 % mod.n, mod);
 
     u = _nmod_vec_init(len);
 
-    /* u = E4 * eta^-8 */
+    /* u = E4 phi^-8 */
     _nmod_poly_mullow(u, t, len, a, len, len, mod);
 
     /* t = u^2 */
@@ -92,38 +134,30 @@ _nmod_poly_j_series(mp_ptr a, slong len, int last_only, nmod_t mod)
     /* a = u^3 */
     if (last_only)
     {
-        int nlimbs = _nmod_vec_dot_bound_limbs(len, mod);
-
-        NMOD_VEC_DOT(d, i, len, t[i], u[len - 1 - i], mod, nlimbs);
-        a[len - 1] = d;
+        dot_params_t params = _nmod_vec_dot_params(len, mod);
+        a[len - 1] = _nmod_vec_dot_rev(t, u, len, mod, params);
     }
     else
     {
         _nmod_poly_mullow(a, t, len, u, len, len, mod);
     }
 
-    flint_free(t);
-    flint_free(u);
+    _nmod_vec_clear(t);
+    _nmod_vec_clear(u);
 }
 
-/* Note: this is apparently not optimal over Z. It is better to
-   construct Delta^24 and E_4^3, delaying the division until
-   the end. The following code might use somewhat less
-   memory though. */
+/* the same over Z */
 void
 _fmpz_poly_j_series(fmpz * a, slong len, int last_only)
 {
-    fmpz * b, * t, * u;
+    fmpz * t, * u;
     slong i, j;
-    fmpz_t d, d2, d3, q;
+    fmpz_t d;
 
     t = _fmpz_vec_init(len);
     fmpz_init(d);
-    fmpz_init(d2);
-    fmpz_init(d3);
-    fmpz_init(q);
 
-    /* t = eta^-8 */
+    /* t = phi^-8 */
     _fmpz_poly_eta_qexp(t, 4, len);
     _fmpz_poly_mullow(a, t, len, t, len, len);
     _fmpz_poly_inv_series(t, a, len, len);
@@ -133,24 +167,18 @@ _fmpz_poly_j_series(fmpz * a, slong len, int last_only)
     for (i = 1; i < len; i++)
     {
         fmpz_set_ui(d, i);
-        fmpz_mul(d2, d, d);
-        fmpz_mul(d3, d2, d);
-
+        fmpz_pow_ui(d, d, 3);
         for (j = i; j < len; j += i)
-            fmpz_add(a + j, a + j, d3);
+            fmpz_add(a + j, a + j, d);
     }
     fmpz_one(a + 0);
     _fmpz_vec_scalar_mul_ui(a + 1, a + 1, len - 1, 240);
 
     u = _fmpz_vec_init(len);
 
-    /* u = E4 * eta^-8 */
     _fmpz_poly_mullow(u, t, len, a, len, len);
-
-    /* t = u^2 */
     _fmpz_poly_mullow(t, u, len, u, len, len);
 
-    /* a = u^3 */
     if (last_only)
     {
         fmpz_zero(d);
@@ -165,101 +193,117 @@ _fmpz_poly_j_series(fmpz * a, slong len, int last_only)
 
     _fmpz_vec_clear(t, len);
     _fmpz_vec_clear(u, len);
-
     fmpz_clear(d);
-    fmpz_clear(d2);
-    fmpz_clear(d3);
-    fmpz_clear(q);
 }
 
-/* Estimate size of the coefficient c_n (in fact, this is
-   a rigorous upper bound). */
-static double
+/* an upper bound for the number of bits of c(n), n >= 1:
+   c(n) < e^{4 pi sqrt(n)} and 4 pi / log 2 = 18.1294405673... */
+static slong
 cn_size_bits(ulong n)
 {
-    return 18.129440567308775239 * sqrt(n) + 1;
+    return (slong) (18.129440567309 * sqrt((double) n)) + 2;
 }
 
-/* Compute c_n using a multimodular approach. */
+/* c(n) over Z by the power series modulo word-size primes and the CRT */
 void
-fmpz_modular_j_coeff_multi_mod(fmpz_t res, ulong n)
+jcoeff_ps_multi_mod(fmpz_t res, ulong n)
 {
-    slong bits;
-    mp_ptr t;
-    mp_limb_t p;
+    slong bits = cn_size_bits(n) + 1;
+    nn_ptr t;
+    ulong p;
     fmpz_t mod;
     nmod_t nmod;
 
-    bits = cn_size_bits(n);
-
     t = _nmod_vec_init(n + 2);
     fmpz_init(mod);
-
     fmpz_zero(res);
     fmpz_one(mod);
-
     p = UWORD(1) << (FLINT_BITS - 1);
 
-    while (1)
+    while (fmpz_bits(mod) <= bits)
     {
         p = n_nextprime(p, 1);
         nmod_init(&nmod, p);
-        TIMEIT_ONCE_START
         _nmod_poly_j_series(t, n + 2, 1, nmod);
-        TIMEIT_ONCE_STOP
         fmpz_CRT_ui(res, res, mod, t[n + 1], p, 0);
         fmpz_mul_ui(mod, mod, p);
-        if (fmpz_bits(mod) > bits)
-            break;
     }
 
     fmpz_clear(mod);
     _nmod_vec_clear(t);
 }
 
-/* Stupid algorithm to compute S(a,b,m), for testing purposes. */
+/* c(n) over Z by one power series over Z */
 void
-arb_kloosterman_sum_naive(arb_t res, ulong a, ulong b, ulong m, slong prec)
+jcoeff_ps_fmpz(fmpz_t res, ulong n)
 {
-    ulong x, y;
-    fmpq_t u;
-    arb_t t;
-    nmod_t mod;
-
-    arb_zero(res);
-    fmpq_init(u);
-    arb_init(t);
-    nmod_init(&mod, m);
-
-    a %= m;
-    b %= m;
-
-    for (x = 0; x < m; x++)
-    {
-        if (n_gcd(m, x) == 1)
-        {
-            if (m == 1 && x == 0)
-                y = 0;
-            else
-                y = n_invmod(x, m);
-
-            fmpq_set_si(u, 2 * nmod_add(nmod_mul(a, x, mod), nmod_mul(b, y, mod), mod), m);
-            arb_cos_pi_fmpq(t, u, prec);
-            arb_add(res, res, t, prec);
-        }
-    }
-
-    fmpq_clear(u);
-    arb_clear(t);
+    fmpz * t = _fmpz_vec_init(n + 2);
+    _fmpz_poly_j_series(t, n + 2, 1);
+    fmpz_set(res, t + n + 1);
+    _fmpz_vec_clear(t, n + 2);
 }
 
-/* Slightly less stupid algorithm to compute S(a,b,m). */
-/* More can be done here. */
-void
-arb_kloosterman_sum_direct(arb_t res, ulong a, ulong b, ulong m, slong prec)
+/* ---------------------------------------------------------------------- */
+/* Kloosterman sums                                                       */
+/* ---------------------------------------------------------------------- */
+
+/*
+    S(a, b; m) = sum_{x mod m, gcd(x, m) = 1} e((a x + b x^-1)/m), real.
+
+    By the twisted multiplicativity
+        S(a, b; m1 m2) = S(a u, b u; m1) S(a v, b v; m2),
+        u = m2^-1 mod m1, v = m1^-1 mod m2,
+    it is a product over the prime powers p^e || m, and for these:
+
+    * p | a, p does not divide b (the case of S(n, -1; k) with p | n):
+      S = -1 for e = 1 (a Ramanujan sum) and S = 0 for e >= 2 (replace x by
+      x (1 + p^(e-1) t): the sum over t of e(-b x^-1 t / p) vanishes).
+    * p odd, p does not divide ab, e >= 2 (Salie):
+        S = p^(e/2) sum_{y^2 = ab mod p^e} (y/p^e) eps_{p^e} e(2y/p^e),
+      eps = 1 or i according as p^e = 1 or 3 mod 4; so S = 0 if ab is not
+      a square mod p, and otherwise, with y one of the two roots,
+        e even:            2 p^(e/2) cos(4 pi y/p^e),
+        e odd, p = 1 (4):  2 (y/p) p^(e/2) cos(4 pi y/p^e),
+        e odd, p = 3 (4): -2 (y/p) p^(e/2) sin(4 pi y/p^e).
+    * otherwise (e = 1, or p = 2): summed directly.
+
+    The direct sum counts x by the value of a x + b x^-1 mod m with integer
+    arithmetic, so that it costs m word operations and about m/2 products
+    of roots of unity at the working precision (the powers of e(1/m) are
+    formed by repeated multiplication, whose error grows linearly).
+*/
+
+typedef struct
 {
-    ulong x, y;
-    fmpq_t u;
+    slong nterms_direct;   /* prime power moduli summed directly */
+    double cost_direct;    /* the sum of those moduli */
+}
+kloos_stats_t;
+
+static kloos_stats_t KS;
+
+static int * kl_count = NULL;
+static ulong * kl_inv = NULL;
+static slong kl_alloc = 0;
+
+static void
+kl_reserve(slong m)
+{
+    if (m > kl_alloc)
+    {
+        kl_alloc = FLINT_MAX(m, 2 * kl_alloc);
+        kl_count = flint_realloc(kl_count, kl_alloc * sizeof(int));
+        kl_inv = flint_realloc(kl_inv, kl_alloc * sizeof(ulong));
+    }
+}
+
+/* S(a, b; m) by direct summation, m >= 1 */
+static void
+kloosterman_direct(arb_t res, ulong a, ulong b, ulong m, slong prec)
+{
+    ulong x, y, r, half;
+    slong wp;
+    acb_t z, w;
     arb_t t;
     nmod_t mod;
 
@@ -269,53 +313,158 @@ arb_kloosterman_sum_direct(arb_t res, ulong a, ulong b, ulong m, slong prec)
         return;
     }
 
-    if (m == 2)
-    {
-        arb_set_si(res, (a+b) % 2 ? -1 : 1);
-        return;
-    }
+    KS.nterms_direct++;
+    KS.cost_direct += m;
 
-    arb_zero(res);
-    fmpq_init(u);
-    arb_init(t);
     nmod_init(&mod, m);
-
     a %= m;
     b %= m;
+    kl_reserve(m);
+    memset(kl_count, 0, m * sizeof(int));
 
-    for (x = 0; x <= m / 2; x++)
+    if (n_is_prime(m))
     {
-        if (n_gcd(m, x) == 1)
+        /* inverses by inv(x) = -(m div x) inv(m mod x) */
+        kl_inv[1] = 1;
+        for (x = 2; x < m; x++)
+            kl_inv[x] = nmod_mul(m - m / x, kl_inv[m % x], mod);
+        for (x = 1; x < m; x++)
         {
-            if (m == 1 && x == 0)
-                y = 0;
-            else
-                y = n_invmod(x, m);
-
-            fmpq_set_si(u, 2 * nmod_add(nmod_mul(a, x, mod), nmod_mul(b, y, mod), mod), m);
-            arb_cos_pi_fmpq(t, u, prec);
-            arb_add(res, res, t, prec);
+            r = nmod_add(nmod_mul(a, x, mod), nmod_mul(b, kl_inv[x], mod), mod);
+            kl_count[r]++;
+        }
+    }
+    else
+    {
+        for (x = 1; x < m; x++)
+        {
+            if (n_gcd(m, x) != 1)
+                continue;
+            y = n_invmod(x, m);
+            r = nmod_add(nmod_mul(a, x, mod), nmod_mul(b, y, mod), mod);
+            kl_count[r]++;
         }
     }
 
-    arb_mul_2exp_si(res, res, 1);
-    fmpq_clear(u);
+    /* S = N_0 + sum_{1 <= r <= m/2} (N_r + N_{m-r}) cos(2 pi r/m), the r = m/2
+       term counted once */
+    wp = prec + 2 * FLINT_BIT_COUNT(m) + 10;
+    acb_init(z);
+    acb_init(w);
+    arb_init(t);
+    {
+        fmpq_t f;
+        fmpq_init(f);
+        fmpq_set_si(f, 2, m);
+        arb_sin_cos_pi_fmpq(acb_imagref(z), acb_realref(z), f, wp);
+        fmpq_clear(f);
+    }
+    acb_one(w);
+    arb_set_si(res, kl_count[0]);
+    half = m / 2;
+    for (r = 1; r <= half; r++)
+    {
+        slong c;
+        acb_mul(w, w, z, wp);
+        c = kl_count[r];
+        if (2 * r != m)
+            c += kl_count[m - r];
+        if (c != 0)
+        {
+            arb_mul_si(t, acb_realref(w), c, wp);
+            arb_add(res, res, t, wp);
+        }
+    }
+    arb_set_round(res, res, prec);
+
+    acb_clear(z);
+    acb_clear(w);
     arb_clear(t);
 }
 
-/* Kloosterman sum using factorization. Todo: use exact formula
-   for prime powers; detect when the sum is zero. */
+/* S(a, b; p^e) for one prime power q = p^e */
+static void
+kloosterman_prime_power(arb_t res, ulong a, ulong b, ulong p, ulong e, ulong q, slong prec)
+{
+    ulong ab;
+    a %= q;
+    b %= q;
+
+    if (b % p == 0 && a % p != 0)
+    {
+        ulong s = a; a = b; b = s;          /* S(a, b) = S(b, a) */
+    }
+
+    if (a % p == 0 && b % p != 0)
+    {
+        if (e == 1)
+            arb_set_si(res, -1);
+        else
+            arb_zero(res);
+        return;
+    }
+
+    if (p != 2 && e >= 2 && (a % p) != 0 && (b % p) != 0)
+    {
+        ulong * roots;
+        slong nr;
+        fmpq_t f;
+        arb_t s, c;
+
+        ab = n_mulmod2_preinv(a, b, q, n_preinvert_limb(q));
+        nr = n_sqrtmod_primepow(&roots, ab, p, e);
+        if (nr == 0)
+        {
+            arb_zero(res);
+            flint_free(roots);
+            return;
+        }
+        {
+            ulong y = roots[0];
+            int leg = (e % 2 == 1) ? n_jacobi((slong) (y % p), p) : 1;
+            fmpq_init(f);
+            arb_init(s);
+            arb_init(c);
+            /* 4 pi y / q = pi (4y/q) */
+            fmpz_set_ui(fmpq_numref(f), 4 * (y % q));
+            fmpz_set_ui(fmpq_denref(f), q);
+            fmpq_canonicalise(f);
+            arb_sin_cos_pi_fmpq(s, c, f, prec + 10);
+            /* p^(e/2) */
+            arb_set_ui(res, p);
+            arb_sqrt(res, res, prec + 10);
+            arb_pow_ui(res, res, e, prec + 10);
+            if (e % 2 == 0 || p % 4 == 1)
+                arb_mul(res, res, c, prec);
+            else
+            {
+                arb_mul(res, res, s, prec);
+                arb_neg(res, res);
+            }
+            arb_mul_si(res, res, 2 * leg, prec);
+            fmpq_clear(f);
+            arb_clear(s);
+            arb_clear(c);
+        }
+        flint_free(roots);
+        return;
+    }
+
+    kloosterman_direct(res, a, b, q, prec);
+}
+
+/* S(a, b; m) by the factorisation of m */
 void
-arb_kloosterman_sum(arb_t res, ulong a, ulong b, ulong m, slong prec)
+kloosterman_sum(arb_t res, ulong a, ulong b, ulong m, slong prec)
 {
     n_factor_t fac;
-    ulong m1, m2, n1, n2, p, e;
+    ulong m1, m2, u, v, p, e;
     slong i;
     arb_t t;
 
-    if (m <= 2)
+    if (m == 1)
     {
-        arb_kloosterman_sum_direct(res, a, b, m, prec);
+        arb_one(res);
         return;
     }
 
@@ -324,6 +473,8 @@ arb_kloosterman_sum(arb_t res, ulong a, ulong b, ulong m, slong prec)
     n_factor(&fac, m, 1);
 
     arb_one(res);
+    a %= m;
+    b %= m;
 
     for (i = 0; i < fac.num; i++)
     {
@@ -332,186 +483,212 @@ arb_kloosterman_sum(arb_t res, ulong a, ulong b, ulong m, slong prec)
         m1 = n_pow(p, e);
         m2 = m / m1;
 
-        n1 = (m2 == 1) ? 0 : n_invmod(m1 % m2, m2);
-        n2 = n_invmod(m2 % m1, m1);
+        u = n_invmod(m2 % m1, m1);
+        v = (m2 == 1) ? 0 : n_invmod(m1 % m2, m2);
 
-        arb_kloosterman_sum_direct(t, n_mulmod2(a, n2, m1), n_mulmod2(n2, b, m1), m1, prec);
+        kloosterman_prime_power(t, n_mulmod2(a, u, m1), n_mulmod2(b, u, m1), p, e, m1, prec);
         arb_mul(res, res, t, prec);
 
-        a = n_mulmod2(n1, a, m2);
-        b = n_mulmod2(n1, b, m2);
+        if (m2 > 1)
+        {
+            a = n_mulmod2(a, v, m2);
+            b = n_mulmod2(b, v, m2);
+        }
         m = m2;
     }
 
     arb_clear(t);
 }
 
-/* Compute a congruence for c_n with modulus of size at least bits.
-   Uses congruences for the primes 2, 3, 5 and 7, and
-   a power series as a fallback. */
+/* the naive sum, for testing */
 void
-fmpz_modular_j_coeff_mod(fmpz_t res, fmpz_t mod, ulong n, slong bits)
+kloosterman_sum_naive(arb_t res, ulong a, ulong b, ulong m, slong prec)
 {
-    mp_ptr t;
-    mp_limb_t p;
-    nmod_t nmod;
-    fmpz_t c, d, e, f;
-    ulong a, m;
+    ulong x;
+    fmpq_t u;
+    arb_t t;
+    nmod_t mod;
 
-    fmpz_init(c);
+    arb_zero(res);
+    fmpq_init(u);
+    arb_init(t);
+    nmod_init(&mod, m);
+    a %= m;
+    b %= m;
+    for (x = 0; x < m; x++)
+    {
+        if (n_gcd(m, x) == 1)
+        {
+            ulong y = (m == 1) ? 0 : n_invmod(x, m);
+            fmpq_set_si(u, 2 * nmod_add(nmod_mul(a, x, mod), nmod_mul(b, y, mod), mod), m);
+            arb_cos_pi_fmpq(t, u, prec);
+            arb_add(res, res, t, prec);
+        }
+    }
+    fmpq_clear(u);
+    arb_clear(t);
+}
+
+/* the largest prime factor of m that is prime to n and exactly divides m
+   (the prime moduli that are summed directly), or 1 */
+static ulong
+direct_cost_prime(ulong m, ulong n)
+{
+    n_factor_t fac;
+    ulong P = 1;
+    n_factor_init(&fac);
+    n_factor(&fac, m, 1);
+    for (slong i = 0; i < fac.num; i++)
+        if (fac.exp[i] == 1 && n % fac.p[i] != 0 && fac.p[i] > P)
+            P = fac.p[i];
+    return P;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Congruences                                                            */
+/* ---------------------------------------------------------------------- */
+
+/* res = c(n) mod `mod`, with `mod` at least 2^bits, from the congruences
+   for p = 2, 3, 5, 7 (Lehner, Aas) and, if these do not reach 2^bits,
+   the power series modulo primes above 2^bits.  Returns the number of
+   power series used. */
+int
+jcoeff_residue(fmpz_t res, fmpz_t mod, ulong n, slong bits)
+{
+    fmpz_t d, e, f;
+    ulong a, m, p;
+    int nps = 0;
+
     fmpz_init(d);
     fmpz_init(e);
     fmpz_init(f);
-
     fmpz_zero(res);
     fmpz_one(mod);
 
     if (n % 2 == 0)
     {
-        a = 0;
-        m = n;
-        while (m % 2 == 0)
-        {
-            m /= 2;
+        /* c(2^a m) = -2^(3a+8) 3^(a-1) sigma_7(m) mod 2^(3a+13), m odd */
+        for (a = 0, m = n; m % 2 == 0; m /= 2)
             a++;
-        }
-
-        fmpz_one(mod);
-        fmpz_mul_2exp(mod, mod, 3 * a + 13);
-
-        fmpz_set_ui(res, m);
-        fmpz_divisor_sigma(res, res, 7);
-        fmpz_set_ui(c, 3);
-        fmpz_pow_ui(c, c, a - 1);
-        fmpz_mul(res, res, c);
-        fmpz_mul_2exp(res, res, 3 * a + 8);
-        fmpz_neg(res, res);
-        fmpz_mod(res, res, mod);
+        fmpz_one(e);
+        fmpz_mul_2exp(e, e, 3 * a + 13);
+        fmpz_set_ui(f, m);
+        fmpz_divisor_sigma(d, 7, f);
+        fmpz_set_ui(f, 3);
+        fmpz_pow_ui(f, f, a - 1);
+        fmpz_mul(d, d, f);
+        fmpz_mul_2exp(d, d, 3 * a + 8);
+        fmpz_neg(d, d);
+        fmpz_mod(d, d, e);
+        fmpz_CRT(res, res, mod, d, e, 0);
+        fmpz_mul(mod, mod, e);
     }
 
     if (n % 3 == 0)
     {
-        a = 0;
-        m = n;
-        while (m % 3 == 0)
-        {
-            m /= 3;
+        /* c(3^a m) = -+ 3^(2a+3) 10^(a-1) sigma(m)/m mod 3^(2a+6), m = +-1 mod 3 */
+        for (a = 0, m = n; m % 3 == 0; m /= 3)
             a++;
-        }
-
-        fmpz_set_ui(d, m);
-        fmpz_divisor_sigma(d, d, 1);
-
-        fmpz_set_ui(e, 10);
-        fmpz_pow_ui(e, e, a - 1);
-        fmpz_mul(d, d, e);
-
-        fmpz_set_ui(e, 3);
-        fmpz_pow_ui(e, e, 2*a+3);
-        fmpz_mul(d, d, e);
-
+        fmpz_set_ui(f, m);
+        fmpz_divisor_sigma(d, 1, f);
+        fmpz_set_ui(f, 10);
+        fmpz_pow_ui(f, f, a - 1);
+        fmpz_mul(d, d, f);
+        fmpz_set_ui(f, 3);
+        fmpz_pow_ui(f, f, 2 * a + 3);
+        fmpz_mul(d, d, f);
         if (m % 3 == 1)
             fmpz_neg(d, d);
-
         fmpz_set_ui(e, 3);
-        fmpz_pow_ui(e, e, 2*a + 6);
-
+        fmpz_pow_ui(e, e, 2 * a + 6);
         fmpz_set_ui(f, m);
         fmpz_invmod(f, f, e);
         fmpz_mul(d, d, f);
-
+        fmpz_mod(d, d, e);
         fmpz_CRT(res, res, mod, d, e, 0);
         fmpz_mul(mod, mod, e);
     }
 
     if (n % 5 == 0)
     {
-        a = 0;
-        m = n;
-        while (m % 5 == 0)
-        {
-            m /= 5;
+        /* c(5^a m) = -5^(a+1) 3^(a-1) m sigma(m) mod 5^(a+2) */
+        for (a = 0, m = n; m % 5 == 0; m /= 5)
             a++;
-        }
-
-        fmpz_set_ui(d, m);
-        fmpz_divisor_sigma(d, d, 1);
+        fmpz_set_ui(f, m);
+        fmpz_divisor_sigma(d, 1, f);
         fmpz_mul_ui(d, d, m);
-        fmpz_set_ui(e, 3);
-        fmpz_pow_ui(e, e, a - 1);
-        fmpz_mul(d, d, e);
-        fmpz_set_ui(e, 5);
-        fmpz_pow_ui(e, e, a + 1);
-        fmpz_mul(d, d, e);
+        fmpz_set_ui(f, 3);
+        fmpz_pow_ui(f, f, a - 1);
+        fmpz_mul(d, d, f);
+        fmpz_set_ui(f, 5);
+        fmpz_pow_ui(f, f, a + 1);
+        fmpz_mul(d, d, f);
         fmpz_neg(d, d);
-
         fmpz_set_ui(e, 5);
         fmpz_pow_ui(e, e, a + 2);
-
+        fmpz_mod(d, d, e);
         fmpz_CRT(res, res, mod, d, e, 0);
         fmpz_mul(mod, mod, e);
     }
 
     if (n % 7 == 0)
     {
-        a = 0;
-        m = n;
-        while (m % 7 == 0)
-        {
-            m /= 7;
+        /* c(7^a m) = -7^a 5^(a-1) m sigma_3(m) mod 7^(a+1) */
+        for (a = 0, m = n; m % 7 == 0; m /= 7)
             a++;
-        }
-
-        fmpz_set_ui(d, m);
-        fmpz_divisor_sigma(d, d, 3);
+        fmpz_set_ui(f, m);
+        fmpz_divisor_sigma(d, 3, f);
         fmpz_mul_ui(d, d, m);
-
-        fmpz_set_ui(e, 5);
-        fmpz_pow_ui(e, e, a - 1);
-        fmpz_mul(d, d, e);
-        fmpz_set_ui(e, 7);
-        fmpz_pow_ui(e, e, a);
-        fmpz_mul(d, d, e);
+        fmpz_set_ui(f, 5);
+        fmpz_pow_ui(f, f, a - 1);
+        fmpz_mul(d, d, f);
+        fmpz_set_ui(f, 7);
+        fmpz_pow_ui(f, f, a);
+        fmpz_mul(d, d, f);
         fmpz_neg(d, d);
-
         fmpz_set_ui(e, 7);
         fmpz_pow_ui(e, e, a + 1);
-
+        fmpz_mod(d, d, e);
         fmpz_CRT(res, res, mod, d, e, 0);
         fmpz_mul(mod, mod, e);
     }
 
-    p = UWORD(1) << FLINT_MIN(FLINT_BITS - 1, bits);
-    p = FLINT_MAX(p, 12);
-
-    while (fmpz_bits(mod) < bits)
+    p = UWORD(1) << FLINT_MIN(FLINT_BITS - 2, FLINT_MAX(bits, 4));
+    while (fmpz_bits(mod) < bits + 1)
     {
+        nn_ptr t;
+        nmod_t nmod;
         p = n_nextprime(p, 1);
         nmod_init(&nmod, p);
-
         t = _nmod_vec_init(n + 2);
         _nmod_poly_j_series(t, n + 2, 1, nmod);
         fmpz_CRT_ui(res, res, mod, t[n + 1], p, 0);
         _nmod_vec_clear(t);
         fmpz_mul_ui(mod, mod, p);
+        nps++;
     }
 
-    fmpz_clear(c);
     fmpz_clear(d);
     fmpz_clear(e);
     fmpz_clear(f);
+    return nps;
 }
 
-/* Bound I_1(x) */
-void
-mag_bessel_i1(mag_t res, mag_t x)
+/* ---------------------------------------------------------------------- */
+/* The Petersson-Rademacher series                                        */
+/* ---------------------------------------------------------------------- */
+
+/* an upper bound for I_1(x), x >= 0:
+   x < 4:  (x/2)(1 + x^2/4) (the series (x/2) sum u^k/(k!(k+1)!), u = x^2/4, is below (x/2)(1 + u) for u < 4);
+   x >= 4: e^x / sqrt(2 pi x) */
+static void
+mag_bessel_i1(mag_t res, const mag_t x)
 {
     mag_t t, u;
     mag_init(t);
     mag_init(u);
     if (mag_cmp_2exp_si(x, 2) < 0)
     {
-        /* 0.5*x*(1+x^2/4) */
         mag_mul(t, x, x);
         mag_mul_2exp_si(t, t, -2);
         mag_add_ui(t, t, 1);
@@ -520,114 +697,275 @@ mag_bessel_i1(mag_t res, mag_t x)
     }
     else
     {
-        /* e^x / sqrt(2pix) */
         mag_rsqrt(t, x);
         mag_exp(u, x);
         mag_mul(res, t, u);
-        mag_mul_ui(res, res, 26146);
+        mag_mul_ui(res, res, 26146);         /* 26146/2^16 > 1/sqrt(2 pi) */
         mag_mul_2exp_si(res, res, -16);
     }
+    mag_clear(t);
+    mag_clear(u);
 }
 
-/* Error bound for the Petersson-Rademacher series. */
+/* the argument 4 pi sqrt(n) / k, as an upper bound */
 static void
-error_bound(mag_t bound, ulong n, ulong N)
+mag_bessel_arg(mag_t x, ulong n, ulong k)
+{
+    mag_t u;
+    mag_init(u);
+    mag_const_pi(x);
+    mag_mul_2exp_si(x, x, 2);
+    mag_set_ui(u, n);
+    mag_sqrt(u, u);
+    mag_mul(x, x, u);
+    mag_set_ui_lower(u, k);
+    mag_div(x, x, u);
+    mag_clear(u);
+}
+
+/* Brisebarre-Philibert: |R_N(n)| <= 72 pi / sqrt(n) N^(3/4) I_1(4 pi sqrt(n)/N),
+   R_N the tail after the terms k <= N */
+static void
+tail_bound(mag_t bound, ulong n, ulong N)
 {
     mag_t t, u;
     mag_init(t);
     mag_init(u);
-
-    /* 72*pi/sqrt(n) * N^(3/4) * I_1(4*pi*sqrt(n)/N) */
-
-    mag_const_pi(t);
-    mag_mul_2exp_si(t, t, 2);
-    mag_set_ui(u, n);
-    mag_sqrt(u, u);
-    mag_mul(t, t, u);
-    mag_div_ui(t, t, N);
+    mag_bessel_arg(t, n, N);
     mag_bessel_i1(t, t);
-
     mag_set_ui(u, N);
-    mag_sqrt(u, u);
-    mag_sqrt(u, u);
+    mag_root(u, u, 4);
     mag_pow_ui(u, u, 3);
     mag_mul(t, t, u);
-
     mag_mul_ui(t, t, 72);
     mag_const_pi(u);
     mag_mul(t, t, u);
     mag_set_ui_lower(u, n);
     mag_rsqrt(u, u);
-    mag_mul(t, t, u);
-
-    mag_set(bound, t);
-
+    mag_mul(bound, t, u);
     mag_clear(t);
     mag_clear(u);
 }
 
-/* Hybrid algorithm: compute c_n given r = c_n mod M, 0 <= r < M. */
-void
-fmpz_modular_j_coeff_given_residue(fmpz_t res, ulong n, const fmpz_t r, const fmpz_t M)
+/* a bound for the term k = P m with P > Q prime, P || m, P prime to n:
+   |S(n, -1; k)| <= 2 sqrt(P) |S(n u, -u; m)| (Weil for the prime part),
+   |term| <= (2 pi / sqrt(n)) |S| / k I_1(4 pi sqrt(n)/k) */
+static void
+skipped_term_bound(mag_t res, ulong n, ulong k, ulong P)
 {
-    arb_t s, s2, t, u, v, c;
-    fmpz_t d;
-    mag_t err, mod_mag;
-    double term_mag;
-    ulong k;
-    slong prec, prec2, prec3, actual_initial_bits;
+    ulong m = k / P, u, a, b;
+    arb_t s;
+    mag_t t, x;
+    arb_init(s);
+    mag_init(t);
+    mag_init(x);
 
-    arb_init(c);
+    /* S(n, -1; k) = S(n v, -v; P) S(n u, -u; m), u = P^-1 mod m */
+    if (m == 1)
+        mag_one(t);
+    else
+    {
+        u = n_invmod(P % m, m);
+        a = n_mulmod2(n % m, u, m);
+        b = n_mulmod2(m - 1, u, m);
+        kloosterman_sum(s, a, b, m, 30);
+        arb_get_mag(t, s);
+    }
+    mag_set_ui(x, P);
+    mag_sqrt(x, x);
+    mag_mul_2exp_si(x, x, 1);
+    mag_mul(t, t, x);                   /* bound for |S(n, -1; k)| */
+
+    mag_bessel_arg(x, n, k);
+    mag_bessel_i1(x, x);
+    mag_mul(t, t, x);
+    mag_const_pi(x);
+    mag_mul_2exp_si(x, x, 1);
+    mag_mul(t, t, x);
+    mag_set_ui_lower(x, n);
+    mag_rsqrt(x, x);
+    mag_mul(t, t, x);
+    mag_set_ui_lower(x, k);
+    mag_div(res, t, x);
+
+    arb_clear(s);
+    mag_clear(t);
+    mag_clear(x);
+}
+
+typedef struct
+{
+    ulong N;          /* all terms k <= N are computed */
+    ulong Q;          /* beyond N, terms whose direct prime part exceeds Q are skipped (0: none) */
+    ulong autoQ;      /* automatic mode: skip a term whose direct prime part exceeds autoQ
+                         when its bound is at most M/(4 K1), K1 the cutoff for a tail below M/4 */
+    int verbose;
+}
+rad_opts_t;
+
+typedef struct
+{
+    ulong kmax;           /* the last k */
+    ulong nterms;         /* terms computed */
+    ulong nskipped;
+    double cost;          /* the sum of the directly summed moduli */
+    double t_kloos, t_bessel;
+    double skipped_log2;  /* log2 of the bound for the skipped terms */
+    ulong k1;             /* automatic mode: the cutoff for a tail below M/4 */
+    double tail_log2;
+}
+rad_stats_t;
+
+/* c(n) given r = c(n) mod M, 0 <= r < M; returns 0 if the sum does not
+   isolate an integer (it always should). */
+int
+jcoeff_given_residue(fmpz_t res, ulong n, const fmpz_t r, const fmpz_t M,
+                     const rad_opts_t * opts, rad_stats_t * st)
+{
+    arb_t s, s2, t, u, v, one;
+    fmpz_t d;
+    mag_t err, skip, mhalf, tb;
+    double term_bits, t0;
+    ulong k;
+    slong prec, prec2 = 30, prec3;
+    int ok = 0;
+
+    arb_init(one);
     arb_init(s);
     arb_init(s2);
     arb_init(t);
     arb_init(u);
     arb_init(v);
     mag_init(err);
-    mag_init(mod_mag);
-
+    mag_init(skip);
+    mag_init(mhalf);
+    mag_init(tb);
     fmpz_init(d);
+    memset(st, 0, sizeof(rad_stats_t));
+    KS.nterms_direct = 0;
+    KS.cost_direct = 0;
 
-    actual_initial_bits = fmpz_bits(M);
-
-    prec = 18.129440567309 * sqrt(n) + 10;
+    prec = cn_size_bits(n) + 20;
     prec3 = prec;
+    arb_one(one);
+    mag_set_fmpz_lower(mhalf, M);
+    mag_mul_2exp_si(mhalf, mhalf, -1);
+
+    /* automatic skipping: the per-term budget M/(4 K1) */
+    mag_t beta;
+    mag_init(beta);
+    if (opts->autoQ != 0)
+    {
+        mag_t q4;
+        ulong lo = 1, hi = 1;
+        mag_init(q4);
+        mag_mul_2exp_si(q4, mhalf, -1);             /* M/4 */
+        tail_bound(tb, n, hi);
+        while (mag_cmp(tb, q4) >= 0)
+        {
+            lo = hi;
+            hi *= 2;
+            tail_bound(tb, n, hi);
+        }
+        while (hi - lo > 1)                          /* the bound decreases with N */
+        {
+            ulong mid = lo + (hi - lo) / 2;
+            tail_bound(tb, n, mid);
+            if (mag_cmp(tb, q4) < 0) hi = mid; else lo = mid;
+        }
+        mag_div_ui(beta, q4, hi);
+        st->k1 = hi;
+        mag_clear(q4);
+    }
 
     for (k = 1; ; k++)
     {
-        term_mag = 18.129440567309 * sqrt(n) / k;
-        prec2 = term_mag + 10 + FLINT_BIT_COUNT(n);
+        /* the term is below 2^term_bits; compute it to absolute error about
+           2^-(10 + log2 n) */
+        term_bits = 18.129440567309 * sqrt((double) n) / k;
 
-        arb_kloosterman_sum(u, n % k, (k-1) % k, k, prec2);
+        if (opts->autoQ != 0)
+        {
+            ulong P = direct_cost_prime(k, n);
+            if (P > opts->autoQ)
+            {
+                mag_t b;
+                mag_init(b);
+                skipped_term_bound(b, n, k, P);
+                if (mag_cmp(b, beta) <= 0)
+                {
+                    mag_add(skip, skip, b);
+                    st->nskipped++;
+                    mag_clear(b);
+                    goto check;
+                }
+                mag_clear(b);
+            }
+        }
+        else if (opts->Q != 0 && k > opts->N)
+        {
+            ulong P = direct_cost_prime(k, n);
+            if (P > opts->Q)
+            {
+                mag_t b;
+                mag_init(b);
+                skipped_term_bound(b, n, k, P);
+                mag_add(skip, skip, b);
+                mag_clear(b);
+                st->nskipped++;
+                /* the skipped terms alone exceed the budget: give up */
+                if (mag_cmp(skip, mhalf) >= 0)
+                {
+                    st->kmax = k;
+                    st->skipped_log2 = log2(mag_get_d(skip));
+                    ok = -1;
+                    break;
+                }
+                goto check;
+            }
+        }
+
+        prec2 = (slong) term_bits + 10 + FLINT_BIT_COUNT(n);
+        prec2 = FLINT_MAX(prec2, 30);
+
+        t0 = now();
+        kloosterman_sum(u, n % k, k - 1, k, prec2);
+        st->t_kloos += now() - t0;
+
+        /* skip the Bessel function when the sum vanishes exactly */
+        if (arb_is_zero(u))
+            goto counted;
+
         arb_div_ui(u, u, k, prec2);
 
-        /* Todo: when u contains 0, skip the Bessel function
-           (only need upper bound). */
-
+        t0 = now();
         arb_sqrt_ui(t, n, prec2);
         arb_const_pi(v, prec2);
         arb_mul(t, t, v, prec2);
         arb_mul_2exp_si(t, t, 2);
         arb_div_ui(t, t, k, prec2);
-        arb_one(c);
+        arb_hypgeom_bessel_i(t, one, t, prec2);
+        st->t_bessel += now() - t0;
 
-        arb_hypgeom_bessel_i(t, c, t, prec2);
         arb_mul(u, u, t, prec2);
         arb_add(s2, s2, u, prec3);
+counted:
+        st->nterms++;
 
-        /* Only update main sum and check for convergence
-           for a sparse subset of k (not tuned). */
+check:
+        /* check for convergence for a sparse subset of k */
         if ((k < 300 && (k % 4 == 0)) || (k % 64 == 0))
         {
             arb_add(s, s, s2, prec);
             arb_zero(s2);
             prec3 = prec2 + 100;
 
-            error_bound(err, n, k);
-            mag_set_fmpz_lower(mod_mag, M);
+            tail_bound(tb, n, k);
+            mag_add(err, tb, skip);
 
-            if (mag_cmp(err, mod_mag) < 0)
+            if (mag_cmp(err, mhalf) < 0)
             {
+                /* c(n) = (2 pi / sqrt(n)) s + error */
                 arb_const_pi(t, prec);
                 arb_mul(v, s, t, prec);
                 arb_sqrt_ui(t, n, prec);
@@ -640,130 +978,205 @@ fmpz_modular_j_coeff_given_residue(fmpz_t res, ulong n, const fmpz_t r, const fm
 
                 if (arb_get_unique_fmpz(d, v))
                 {
-                    if (n >= 1e5 && 0)
-                    {
-                        printf("%lu  bound, mag: ", k);
-                        mag_printd(err, 5); printf("  "); mag_printd(mod_mag, 5); printf("\n");
-                    }
-
                     fmpz_mul(d, d, M);
                     fmpz_add(res, d, r);
+                    ok = 1;
+                    st->kmax = k;
+                    st->skipped_log2 = mag_is_zero(skip) ? -HUGE_VAL : log2(mag_get_d(skip));
+                    st->tail_log2 = log2(mag_get_d(tb));
                     break;
                 }
             }
         }
     }
 
-    fmpz_clear(d);
+    st->cost = KS.cost_direct;
 
-    arb_clear(c);
+    fmpz_clear(d);
+    arb_clear(one);
     arb_clear(s);
     arb_clear(s2);
     arb_clear(t);
     arb_clear(u);
     arb_clear(v);
     mag_clear(err);
-    mag_clear(mod_mag);
+    mag_clear(skip);
+    mag_clear(mhalf);
+    mag_clear(tb);
+    mag_clear(beta);
+    return ok;
 }
 
-void
-fmpz_modular_j_coeff_hybrid(fmpz_t res, ulong n, slong initial_bits)
-{
-    fmpz_t r, M;
+/* ---------------------------------------------------------------------- */
+/* Driver                                                                 */
+/* ---------------------------------------------------------------------- */
 
-    fmpz_init(r);
-    fmpz_init(M);
-
-    fmpz_modular_j_coeff_mod(r, M, n, initial_bits);
-    fmpz_modular_j_coeff_given_residue(res, n, r, M);
-
-    fmpz_clear(r);
-    fmpz_clear(M);
-}
-
-void
-test_kloosterman_sum()
+static int
+test_kloosterman(void)
 {
     flint_rand_t state;
-    flint_randinit(state);
     arb_t t, u;
-    ulong a, b, m;
     slong iter;
+    int ok = 1;
 
+    flint_rand_init(state);
     arb_init(t);
     arb_init(u);
-
-    for (iter = 0; iter < 10000; iter++)
+    for (iter = 0; iter < 20000 && ok; iter++)
     {
-        a = n_randint(state, 1000);
-        b = n_randint(state, 1000);
-        m = 1 + n_randint(state, 300);
-
-        arb_kloosterman_sum_naive(t, a, b, m, 100);
-        arb_kloosterman_sum(u, a, b, m, 100);
-
-        if (!arb_overlaps(t, u))
-            flint_abort();
-    }
-
-    arb_clear(t);
-    arb_clear(u);
-}
-
-void
-search_primes(ulong nmin, ulong nmax)
-{
-    fmpz_t c, r, M;
-    slong len;
-    mp_ptr t;
-    ulong n, P, cm;
-    nmod_t mod;
-    int prime;
-    fmpz_init(c);
-    fmpz_init(r);
-    fmpz_init(M);
-
-    len = nmax + 2;
-
-    P = UWORD(614889782588491410);
-    nmod_init(&mod, P);
-
-    t = _nmod_vec_init(len);
-    _nmod_poly_j_series(t, len, 0, mod);
-
-    for (n = nmin; n <= nmax; n++)
-    {
-        cm = t[n + 1];
-
-        if (n_gcd(cm, P) == 1)
+        ulong a = n_randint(state, 3000);
+        ulong b = n_randint(state, 3000);
+        ulong m = 1 + n_randint(state, (iter % 10 == 0) ? 3000 : 400);
+        if (iter % 3 == 0)
+            m = n_pow(n_nth_prime(1 + n_randint(state, 6)), 2 + n_randint(state, 3));
+        kloosterman_sum_naive(t, a, b, m, 100);
+        kloosterman_sum(u, a, b, m, 100);
+        if (!arb_overlaps(t, u) || mag_cmp_2exp_si(arb_radref(u), -60) > 0)
         {
-            printf("Candidate: %lu\n", n);
-
-            fmpz_set_ui(M, P);
-            fmpz_set_ui(r, cm);
-            fmpz_modular_j_coeff_given_residue(c, n, r, M);
-            prime = fmpz_is_probabprime(c);
-            printf("is prime: %d\n", prime);
-            if (prime)
-            {
-                printf("\n");
-                fmpz_print(c);
-                printf("\n\n");
-            }
+            flint_printf("Kloosterman mismatch: S(%wu, %wu; %wu)\n", a, b, m);
+            arb_printd(t, 20); flint_printf("\n");
+            arb_printd(u, 20); flint_printf("\n");
+            ok = 0;
         }
     }
-
-    _nmod_vec_clear(t);
-
-    fmpz_clear(c);
-    fmpz_clear(r);
-    fmpz_clear(M);
+    arb_clear(t);
+    arb_clear(u);
+    flint_rand_clear(state);
+    return ok;
 }
 
-int main()
+static void
+usage(void)
 {
-    /* test_kloosterman_sum(); */
-    /* search_primes(457871, 457871); */
+    fprintf(stderr,
+        "usage: jseries n [options]\n"
+        "  compute c(n), the coefficient of q^n in j(tau)\n"
+        "  -a hybrid | ps | psz   algorithm: hybrid (default), power series modulo\n"
+        "                         word-size primes and CRT, or one power series over Z\n"
+        "  -b bits                hybrid: the residue modulus must have at least this many\n"
+        "                         bits (default 10); a power series modulo a prime is used\n"
+        "                         if the congruences for 2, 3, 5, 7 give fewer\n"
+        "  -N N -Q Q              hybrid: beyond k = N, bound instead of computing the terms\n"
+        "                         whose prime part (summed directly) exceeds Q\n"
+        "  -s Q                   hybrid: skip, anywhere, a term whose prime part exceeds Q\n"
+        "                         and whose Weil bound is at most M/(4 K1), K1 the cutoff for\n"
+        "                         a tail below M/4 (so that the skipped terms add to < M/4)\n"
+        "  -m p                   print c(n) mod p instead of c(n)\n"
+        "  -c                     check against the power series over Z (small n)\n"
+        "  -v                     statistics\n"
+        "  -q                     print only the value\n"
+        "  -test                  test the Kloosterman sums\n");
+}
 
-    /* search_primes(1, 1.5e7); */
+int
+main(int argc, char ** argv)
+{
+    ulong n, pmod = 0;
+    int alg = 0, check = 0, verbose = 0, quiet = 0;
+    slong bits = 10;
+    rad_opts_t opts = { 0, 0, 0 };
+    fmpz_t c;
+    double t0;
+
+    if (argc >= 2 && !strcmp(argv[1], "-test"))
+    {
+        int ok = test_kloosterman();
+        flint_printf("Kloosterman sums: %s\n", ok ? "PASS" : "FAIL");
+        return ok ? 0 : 1;
+    }
+    if (argc < 2)
+    {
+        usage();
+        return 1;
+    }
+    n = strtoul(argv[1], NULL, 10);
+    for (int i = 2; i < argc; i++)
+    {
+        if (!strcmp(argv[i], "-a") && i + 1 < argc)
+        {
+            i++;
+            alg = !strcmp(argv[i], "ps") ? 1 : !strcmp(argv[i], "psz") ? 2 : 0;
+        }
+        else if (!strcmp(argv[i], "-b") && i + 1 < argc) bits = atol(argv[++i]);
+        else if (!strcmp(argv[i], "-N") && i + 1 < argc) opts.N = strtoul(argv[++i], NULL, 10);
+        else if (!strcmp(argv[i], "-Q") && i + 1 < argc) opts.Q = strtoul(argv[++i], NULL, 10);
+        else if (!strcmp(argv[i], "-s") && i + 1 < argc) opts.autoQ = strtoul(argv[++i], NULL, 10);
+        else if (!strcmp(argv[i], "-m") && i + 1 < argc) pmod = strtoul(argv[++i], NULL, 10);
+        else if (!strcmp(argv[i], "-c")) check = 1;
+        else if (!strcmp(argv[i], "-v")) verbose = 1;
+        else if (!strcmp(argv[i], "-q")) quiet = 1;
+        else { usage(); return 1; }
+    }
+    if (n < 1 || n > (UWORD(1) << 50))
+    {
+        fprintf(stderr, "jseries: need 1 <= n <= 2^50\n");
+        return 1;
+    }
+    opts.verbose = verbose;
+
+    fmpz_init(c);
+    t0 = now();
+    if (alg == 1)
+        jcoeff_ps_multi_mod(c, n);
+    else if (alg == 2)
+        jcoeff_ps_fmpz(c, n);
+    else
+    {
+        fmpz_t r, M;
+        rad_stats_t st;
+        double t1;
+        int nps;
+        fmpz_init(r);
+        fmpz_init(M);
+        nps = jcoeff_residue(r, M, n, bits);
+        t1 = now();
+        if (verbose)
+            flint_printf("  residue modulo a %wd-bit M (%d power series), %.3f s\n",
+                         fmpz_bits(M), nps, t1 - t0);
+        int ok = jcoeff_given_residue(c, n, r, M, &opts, &st);
+        if (ok == -1)
+        {
+            flint_fprintf(stderr, "jseries: the terms skipped up to k = %wu already exceed M/2 (2^%.1f); take a larger N\n",
+                          st.kmax, st.skipped_log2);
+            return 3;
+        }
+        if (!ok)
+        {
+            fprintf(stderr, "jseries: the series did not isolate an integer\n");
+            return 2;
+        }
+        if (verbose)
+        {
+            flint_printf("  series: k <= %wu, %wu terms computed, %wu skipped (bound 2^%.1f), tail bound 2^%.1f\n",
+                         st.kmax, st.nterms, st.nskipped, st.skipped_log2, st.tail_log2);
+            flint_printf("  directly summed moduli: total %.4g; Kloosterman %.3f s, Bessel %.3f s; series %.3f s\n",
+                         st.cost, st.t_kloos, st.t_bessel, now() - t1);
+        }
+        fmpz_clear(r);
+        fmpz_clear(M);
+    }
+    if (verbose)
+        flint_printf("  c(%wu): %.3f s\n", n, now() - t0);
+
+    if (pmod)
+        flint_printf("c(%wu) mod %wu = %wu\n", n, pmod, fmpz_fdiv_ui(c, pmod));
+    else if (quiet || fmpz_sizeinbase(c, 10) < 200)
+        fmpz_print(c), flint_printf("\n");
+    else
+        flint_printf("c(%wu) has %wd digits\n", n, (slong) fmpz_sizeinbase(c, 10));
+
+    if (check)
+    {
+        fmpz_t d;
+        fmpz_init(d);
+        jcoeff_ps_fmpz(d, n);
+        flint_printf("check against the power series: %s\n", fmpz_equal(c, d) ? "ok" : "MISMATCH");
+        fmpz_clear(d);
+    }
+
+    fmpz_clear(c);
+    flint_free(kl_count);
+    flint_free(kl_inv);
+    flint_cleanup();
+    return 0;
 }

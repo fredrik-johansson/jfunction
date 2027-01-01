@@ -1,244 +1,224 @@
 \documentclass{amsart}
 
-\usepackage{enumerate}
-
 \usepackage{enumitem}
 \usepackage{graphicx}
-
-\newtheorem{theorem}{Theorem}[section] 
-%\renewcommand{\thetheorem}{\arabic{theorem}}
-
-
-\theoremstyle{definition}
-\newtheorem{definition}[theorem]{Definition}
-\newtheorem{example}[theorem]{Example}
-\newtheorem{lemma}[theorem]{Lemma}
-\newtheorem{conjecture}[theorem]{Conjecture}
-
+\usepackage{booktabs}
+\usepackage{amssymb}
 \usepackage{hyperref}
 \usepackage{breakurl}
 
-
+\newtheorem{theorem}{Theorem}[section]
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{proposition}[theorem]{Proposition}
+\newtheorem{conjecture}[theorem]{Conjecture}
+\theoremstyle{definition}
+\newtheorem{definition}[theorem]{Definition}
+\newtheorem{algorithm}[theorem]{Algorithm}
 \theoremstyle{remark}
 \newtheorem{remark}[theorem]{Remark}
 
-\raggedbottom
-
-
-\usepackage{algorithm, algpseudocode}
-
 \newcommand{\Tr}{\operatorname{Tr}}
-\newcommand{\tr}{\operatorname{tr}}
+\newcommand{\Z}{\mathbb{Z}}
+\newcommand{\TBD}[1]{\textbf{[#1]}}
 
-\renewcommand{\algorithmicrequire}{\textbf{Input:}}
-\renewcommand{\algorithmicensure}{\textbf{Output:}}
+\raggedbottom
 
 \begin{document}
 
 \title[Computing isolated coefficients of the $j$-function]{Computing isolated coefficients of the $j$-function}
 
-%    Remove any unused author tags.
-
-%    author one information
 \author{Fredrik Johansson}
-\address{Inria Bordeaux-Sud-Ouest and Institut Math.\ Bordeaux,  U. Bordeaux, \newline33400 Talence, France}
-\curraddr{}
+\address{Inria Bordeaux-Sud-Ouest and Institut Math.\ Bordeaux, U. Bordeaux, \newline33400 Talence, France}
 \email{fredrik.johansson@gmail.com}
-\thanks{}
 
-%\subjclass[2010]{Primary }
-
-\keywords{}
-
-\date{}
-
-\dedicatory{}
+\subjclass[2020]{Primary 11Y16; Secondary 11F03, 11L05, 11Y35}
+\keywords{Modular $j$-function, Fourier coefficients, Rademacher series,
+Kloosterman sums, traces of singular moduli, ball arithmetic}
 
 \begin{abstract}
-We consider the problem of efficiently computing isolated coefficients $c_n$ in the
-Fourier series of the elliptic modular function $j(\tau)$. We show that
-a hybrid numerical-modular method with complexity $n^{1+o(1)}$
-is efficient in practice.
-As an application, we locate
-the first few values of $c_n$ that are prime, the first occurring at $n = 457871$.
+We consider the problem of computing isolated coefficients $c_n$ in the
+Fourier series of the elliptic modular function $j(\tau)$.  A hybrid
+numerical-modular method takes the high digits of $c_n$ from the
+Petersson--Rademacher series and the low digits from a congruence or from
+a power series modulo a small prime; it has complexity $n^{1+o(1)}$ and is
+efficient in practice; we show that the terms with expensive Kloosterman
+sums can be bounded instead of computed, which reduces the cost of the
+series by a factor of up to two.  The method needs $n^{1+o(1)}$ memory when no congruence applies.
+We remove this restriction by evaluating Kaneko's formula, which expresses
+$n c_n$ as a sum of traces of singular moduli over $O(n \log\log n)$
+quadratic forms, in ball arithmetic: this gives $c_n$ for every $n$ in time
+$n^{1+o(1)}$ and memory $n^{1/2+o(1)}$, with no residue needed.  As an
+application, we locate the first values of $c_n$ that are prime, the first
+occurring at $n = 457871$.
 \end{abstract}
 
 \maketitle
 
 \section{Introduction}
 
-The coefficients $c_n$ appearing in the Fourier series
+The coefficients $c_n$ in the Fourier series
 of the elliptic modular function
-$j(\tau) = \sum_{n=-1}^{\infty} c_n e^{2\pi i n \tau}$
+$j(\tau) = \sum_{n=-1}^{\infty} c_n q^n$, $q = e^{2\pi i \tau}$,
 have many remarkable arithmetical properties.
-This integer sequence (A000521 in Sloane's OEIS~\cite{OEIS000521}) begins
+This integer sequence (A000521 in the OEIS~\cite{OEIS000521}) begins
 $$c_{-1} = 1, \quad c_0 = 744, \quad c_1 = 196884, \quad c_2 = 21493760, \quad \ldots$$
 and is perhaps most notorious
-for its connection with the monster group (a correspondence known as \emph{monstrous moonshine} \cite{conway1979monstrous}).
+for its connection with the monster group (\emph{monstrous moonshine} \cite{conway1979monstrous}).
+The coefficients grow like
+$e^{4\pi\sqrt{n}}/(\sqrt{2}n^{3/4})$; explicit bounds for $n \ge 1$ are
+\cite[Theorem~1.1]{Brisebarre2005}
+$$c_n = \frac{e^{4 \pi \sqrt{n}}}{\sqrt{2} n^{3/4}} \left(1 - \frac{3}{32 \pi \sqrt{n}} + \varepsilon_n \right), \quad |\varepsilon_n| \le \frac{0.055}{n},$$
+so $c_n$ has about $5.46\sqrt n$ decimal digits.
 
-The numerical growth rate of these coefficients is known:
-$c_n$ has around $\beta \sqrt{n}$ digits where $\beta = 4 \pi / \log(10) \approx 5.46$.
-More precisely, explicit lower and upper bounds for $n \ge 1$ are given by \cite[Theorem~1.1]{Brisebarre2005}
-$$c_n = \frac{e^{4 \pi \sqrt{n}}}{\sqrt{2} n^{3/4}} \left(1 - \frac{3}{32 \pi \sqrt{n}} + \varepsilon_n \right), \quad |\varepsilon_n| \le \frac{0.055}{n}.$$
+This paper is about computing $c_n$ exactly for large $n$.
+With fast power series arithmetic, $c_{-1},\ldots,c_n$ can be computed
+together in $n^{1.5+o(1)}$ bit operations, or in $n^{1+o(1)}$ modulo a fixed
+integer~$M$, which is quasi-optimal for the whole table.
+Baier and Köhler~\cite{Baier2003} compare several methods of this kind and
+find that a formula of Kaneko and Zagier is the most efficient; they
+evaluate it with Zagier's recurrences for the traces of singular moduli,
+which produce a table of integers up to $16n$.
+An isolated value $c_n$ is a different problem.
+It is not known whether $c_n$ can be computed in quasi-optimal time
+$n^{1/2+o(1)}$.
+The Petersson--Rademacher series~\cite{petersson1932,Rademacher1938} gives
+$n^{1+o(1)}$ time and $n^{1/2+o(1)}$ memory, but its known error bounds are
+too pessimistic for rigorous computation.
 
-Our concern in this work will be the exact calculation
-of $c_n$ for large $n$.
-Baier and K\"{o}hler~\cite{Baier2003} survey several strategies,
-concluding that a formula by Zagier and Kaneko
-is the ``most efficient method''.
-However, their analysis only considers
-recursive calculation which does not yield the best
-possible complexity. Using fast power series
-arithmetic, applicable to many of the formulas
-discussed by Baier and K\"{o}hler, it is possible to compute
-$c_{-1},\ldots,c_n$ simultaneously in $n^{1.5+o(1)}$ time (bit operations),
-or in $n^{1+o(1)}$ time modulo a fixed number~$M$.
-These complexities are essentially optimal
-since they are quasilinear in the size of the output.
+We study two methods.
 
-A more challenging problem is to compute an isolated
-value $c_n$ quickly.
-It is presently unknown whether an algorithm with
-quasioptimal
-$n^{0.5+o(1)}$ time complexity exists,
-but it is possible to achieve 
-$n^{1+o(1)}$ time and $n^{0.5+o(1)}$ space complexity
-using numerical evaluation of an infinite series for $c_n$ derived
-by Petersson~\cite{petersson1932} and Rademacher~\cite{Rademacher1938},
-improving on the
-$n^{1.5+o(1)}$ time and $n^{1+o(1)}$ space
-needed with the power series method.
-Unfortunately, Rademacher, Baier and K\"{o}hler
-and several authors have dismissed this method
-as impractical for computations.
-We analyze this method below and find that it is useful,
-but that current error bounds are too pessimistic to make it practical
-if we insist on rigorous results.
+\begin{itemize}
+\item \emph{The hybrid method} (Sections~\ref{sec:rademacher}
+and~\ref{sec:hybrid}) takes the high digits of $c_n$ from the
+Petersson--Rademacher series and the low digits from a residue
+$c_n \bmod M$ with $M \approx 2^{10}$, obtained from a congruence or from a
+power series modulo a prime.  It is fast in practice, but for $n$ of
+general form the power series needs $n^{1+o(1)}$ memory.  We also show
+(Section~\ref{sec:skip}) that the terms of the series whose Kloosterman
+sums are expensive to evaluate can be replaced by rigorous bounds, as
+suggested by a referee, which reduces the cost of the series by a factor
+of up to two.
+\item \emph{Kaneko's formula} (Section~\ref{sec:kaneko}) expresses $n c_n$
+as a finite sum of values of $j$ at CM points.  Evaluated numerically, in
+ball arithmetic, over all the $O(n\log\log n)$ quadratic forms involved, it
+gives $c_n$ for every $n$ in $n^{1+o(1)}$ time and $n^{1/2+o(1)}$ memory,
+with no residue (Theorem~\ref{thm:kaneko}).  This removes the memory
+restriction of the hybrid method.
+\end{itemize}
 
-As a solution to this problem, we propose a rigorous hybrid algorithm
-that uses the Petersson-Rademacher series
-to obtain the high bits of $c_n$ together with a
-power series calculation or a suitable congruence
-to obtain the low bits.
-This method requires $n^{1+o(1)}$ time and space,
-or $n^{0.5+o(1)}$ space for $n$ of special form,
-and is highly efficient in practice.
-
-This work was prompted by a MathOverflow post by David Feldman
-which asked whether the sequence $c_n$ contains prime numbers~\cite{MO2}.
-We can answer this in the affirmative: an
-exhaustive search of $n \le 2 \cdot 10^7$
-finds seven prime values of $c_n$ in this range (Table~\ref{tab:primes}), the first
-occurring at $n = 457871$.
+Section~\ref{sec:computations} compares the methods, and
+Section~\ref{sec:primes} uses them to find prime values of $c_n$: this work was
+prompted by a MathOverflow question of David Feldman~\cite{MO2}, and an
+exhaustive search of $n \le 2 \cdot 10^7$ finds seven prime values
+(Table~\ref{tab:primes}), the first at $n = 457871$.
 
 \section{The power series method}
 
-A natural way to compute $c_n$ is to
-expand $j(\tau) = \sum_{k=-1}^{\infty} c_k q^k$ as a truncated formal power series
-in $q$ and read off the last coefficient.
-This method obviously gives all the coefficients up to $c_n$ if
-we so prefer.
-
-There are many ways to express $j(\tau)$ in terms of
-simple functions suitable for power series computations.
-The following formula is economical and works in any characteristic:
-define the Eisenstein series
-$E_4 = 1 + 240 \sum_{n=1}^{\infty} \sigma_3(n) q^n$
-where $\sigma_x(n)=\sum_{d\mid n} d^x$ is the divisor function,
-and denote by
-$\phi = \sum_{n \in \mathbb{Z}} (-1)^n q^{n(3n-1)/2}$
-the Dedekind eta function without
-leading factor $q^{1/24}$.
-Then
+The formula
 \begin{equation}
-j(\tau) = \frac{1}{q} \left(\frac{E_4}{\phi^8}\right)^3.
+j(\tau) = \frac{1}{q} \left(\frac{E_4}{\phi^8}\right)^3,
+\qquad E_4 = 1 + 240 \sum_{n=1}^{\infty} \sigma_3(n) q^n, \quad
+\phi = \prod_{k \ge 1}(1 - q^k),
 \label{eq:je4formula}
 \end{equation}
+is economical and works in any characteristic.
+Since $\phi^4$ is a sparse product (the pentagonal series times Jacobi's
+series $\sum (-1)^k (2k+1) q^{k(k+1)/2}$), the cost is essentially one
+squaring, one inversion and two multiplications of power series of length
+$n$, plus $E_4$ by a sieve, and the last multiplication can be replaced by a
+dot product when only the last coefficient is wanted.
+Over $\Z$ the coefficients have $n^{1/2+o(1)}$ bits, so the cost is
+$n^{1.5+o(1)}$ time and memory; modulo a $b$-bit integer $M$ it is
+$(nb)^{1+o(1)}$.  The memory for the single integer $c_n$ can be reduced to
+$n^{1+o(1)}$ by computing modulo word-size primes in turn and combining by
+the Chinese remainder theorem.
 
-Noting that $\phi^4 = \phi^3 \cdot \phi$ can be generated
-cheaply as a sparse product, the cost of evaluating \eqref{eq:je4formula} is essentially 2 multiplications, 2 squarings and 1 inversion of power series,
-plus the construction of $E_4$ which can be done
-in similar time to a multiplication using the sieve of Eratosthenes
-(alternatively, $E_4$ can be constructed from Jacobi theta functions using further multiplications).
-For a small speedup, we note that the final multiplication $(E_4 / \phi^8)^3 = (E_4 / \phi^8)^2 \cdot (E_4 / \phi^8)$
-can be replaced by an linear summation if we only want the last coefficient.
+\section{The Petersson--Rademacher series}\label{sec:rademacher}
 
-The computations can be done in $n^{1.5+o(1)}$ time using FFT multiplication together with Newton inversion,
-since we have power series of length $n$ with coefficients $n^{0.5+o(1)}$ bits in size.
-The memory requirement is $n^{1.5+o(1)}$ bits if we work
-directly over $\mathbb{Z}$. 
-Computing modulo a $b$-bit integer $M$, the complexity for determining $c_n \bmod M$ reduces to $(nb)^{1+o(1)}$.
-The memory requirement
-for computing the single integer $c_n$
-can thus be reduced to $n^{1+o(1)}$
-if we compute separately modulo small pairwise coprime integers $m_k$ with $M = m_1, \ldots, m_k$, $c_n < M$,
-and then reconstruct $c_n$ using the Chinese remainder theorem.
-
-\section{The Petersson-Rademacher series}
-
-Given any $n \ge 1$, the Petersson-Rademacher series for $c_n$ is the convergent series (letting $N \to \infty$)
+For $n \ge 1$,
 \begin{equation}
-c_n = \frac{2 \pi }{\sqrt{n}} \sum_{k=1}^N \frac{S(n,-1,k)}{k} \,I_1\!\left(\frac{4 \pi \sqrt{n}}{k}\right) + R_N(n)
+c_n = \frac{2 \pi }{\sqrt{n}} \sum_{k=1}^N \frac{S(n,-1;k)}{k} \,I_1\!\left(\frac{4 \pi \sqrt{n}}{k}\right) + R_N(n),
 \label{eq:radseries}
 \end{equation}
-in which $S(a,b;k)$ denotes a Kloosterman sum, $I_{\nu}(x)$ denotes a modified Bessel function of the first kind,
-and the remainder term can be shown to satisfy
+where $I_1$ is the modified Bessel function of the first kind, $R_N(n) \to 0$
+as $N \to \infty$ \cite{petersson1932,Rademacher1938}, and
 \begin{equation}
-|R_N(n)| \le \frac{72 \pi}{\sqrt{n}} N^{3/4} \,I_1\!\left(\frac{4 \pi \sqrt{n}}{N}\right).
+|R_N(n)| \le \frac{72 \pi}{\sqrt{n}} N^{3/4} \,I_1\!\left(\frac{4 \pi \sqrt{n}}{N}\right)
 \label{eq:rbound}
 \end{equation}
+by Brisebarre and Philibert~\cite[Section~5.1]{Brisebarre2005}, who also
+treat the coefficients of $j^m$.
 
-For a proof of the truncation bound as well as a generalization
-to the corresponding coefficients for the function $j(\tau)^m$,
-see Brisebarre and Philibert~\cite{Brisebarre2005}.
+\subsection{Kloosterman sums}
 
-The Kloosterman sum is the exponential sum
-$$S(a,b;k) = \sum_{\gcd(x,k) = 1} e^{2\pi i (ax+by) / k}$$
-where the index $x$ ranges over $0 \le x < k$ and $y$ is any solution of $xy \equiv 1 \bmod k$.
+\begin{definition}
+For integers $a$, $b$ and $k \ge 1$, the \emph{Kloosterman sum} is
+\[
+S(a,b;k) = \sum_{\substack{0 \le x < k\\ \gcd(x,k) = 1}} e\!\left(\frac{ax + b\bar x}{k}\right),
+\qquad e(t) = e^{2\pi i t},
+\]
+where $\bar x$ is the inverse of $x$ modulo $k$.  It is real, since
+replacing $x$ by $-x$ conjugates the terms.
+\end{definition}
 
-The Petersson-Rademacher series for $c_n$ is analogous to the Hardy-Ramanujan-Rademacher
-formula for the integer partition function $p(n)$,
-which allows computing $p(n)$ in
-quasioptimal time $n^{0.5+o(1)}$~\cite{Johansson2012hrr,Johansson2014thesis}.
-The idea is that adding $\Theta(n^{0.5})$
-terms of the series gives an approximation $y$ with $|y - p(n)| < 0.5$,
-yielding the correct result when rounded to the nearest integer.
-Although there are $\Theta(n^{0.5})$ terms and the result has
-$\Theta(n^{0.5})$ bits, the overall complexity is $n^{0.5+o(1)}$ rather than $n^{1+o(1)}$
-when the algorithm is implemented carefully
-since the bit sizes of the terms fall off as a hyperbola after the first term.
+The sum is twisted multiplicative: if $k = k_1 k_2$ with
+$\gcd(k_1,k_2) = 1$ and $u k_2 \equiv 1 \pmod {k_1}$,
+$v k_1 \equiv 1 \pmod {k_2}$, then
+\begin{equation}
+S(a, b; k) = S(au, bu; k_1)\, S(av, bv; k_2),
+\label{eq:twisted}
+\end{equation}
+so it suffices to evaluate $S(a,b;p^e)$ for the prime powers $p^e \parallel k$.
+In the series \eqref{eq:radseries}, $b = -1$ is a unit, and:
+\begin{itemize}
+\item If $p \mid a$, then $S(a,b;p) = -1$ (a Ramanujan sum) and
+$S(a,b;p^e) = 0$ for $e \ge 2$: replacing $x$ by $x(1 + p^{e-1}t)$ changes
+the summand by the factor $e(-b\bar x t/p)$, whose sum over $t \bmod p$
+vanishes.
+\item If $p$ is odd, $p \nmid ab$ and $e \ge 2$, there is a closed formula
+\cite{whiteman1945note}: $S(a,b;p^e) = 0$ if $ab$ is not a square modulo $p$,
+and otherwise, with $y^2 \equiv ab \pmod{p^e}$,
+$S(a,b;p^e) = 2 \left(\tfrac{y}{p}\right)^e p^{e/2}\cos(4\pi y/p^e)$
+unless $e$ is odd and $p \equiv 3 \pmod 4$, in which case
+$S(a,b;p^e) = -2\left(\tfrac{y}{p}\right) p^{e/2} \sin(4\pi y/p^e)$.
+\item Otherwise ($e = 1$ and $p \nmid a$, or $p = 2$) the sum is computed
+directly.
+\end{itemize}
+The direct sum costs $O(p^e)$ operations.  We do not evaluate it as $p^e$
+cosines at high precision: the values $ax + b\bar x \bmod p^e$ are counted
+with integer arithmetic (the inverses modulo a prime by the recurrence
+$\bar x = -\lfloor p/x \rfloor \, \overline{p \bmod x}$), and then
+$S = N_0 + \sum_{1 \le r \le p^e/2} (N_r + N_{p^e - r}) \cos(2\pi r/p^e)$,
+with the powers of $e(1/p^e)$ formed by repeated multiplication in ball
+arithmetic, whose error grows only linearly.  So the cost of
+$S(n,-1;k)$ is dominated by the primes $p \nmid n$ with $p \parallel k$.
+For prime $k$ no algorithm with fewer than $O(k)$ operations is known;
+such an algorithm would give a better complexity for computing $c_n$.
+The exponential sums in the Hardy--Ramanujan--Rademacher formula for the
+partition function, in contrast, factor completely into trigonometric
+expressions, which is why $p(n)$ can be computed in quasi-optimal time
+\cite{Johansson2012hrr}.
 
-By a similar analysis of the Petersson-Rademacher series for $c_n$, one can show the following:
+By a similar analysis to that for $p(n)$, summing the series for
+$N = \Theta(\sqrt n)$ terms gives:
 
 \begin{theorem}
-The integer $c_n$ can be computed using $n^{1+o(1)}$ bit operations and $n^{0.5+o(1)}$ bits of space.
+The integer $c_n$ can be computed using $n^{1+o(1)}$ bit operations and $n^{1/2+o(1)}$ bits of memory.
 \label{thm:complexity}
 \end{theorem}
 
-The reason why we do not get an $n^{0.5+o(1)}$ algorithm
-is that computing the Kloosterman sum $S(a,b;k)$ ostensibly requires adding $O(k)$ terms.
-The computation of 
-$S(a,b;k)$ can be reduced to the computation of the shorter sums $S(a_i,b_i;q_i)$
-for each prime power $q_i = p_i^{e_i}$ in the factorization of $k$,
-and closed formulas are known when $e_i \ge 2$~\cite{whiteman1945note}, but for prime modulus
-$q_i = p$ no algorithm better than $O(p)$ summation is currently known
-(the existence of such an algorithm would immediately lead
-to a better complexity bound for computing $c_n$).
-The corresponding exponential sums in the series for $p(n)$
-admit a complete factorization into simple trigonometric expressions
-and can therefore be computed rapidly.
+\subsection{The truncation error}
 
-\subsection{Analysis of the error bound}
-
-Although the Petersson-Rademacher series regrettably does not yield
-an $n^{0.5+o(1)}$ algorithm with current technology,
-the problem with the method is not the asymptotic
-$n^{1+o(1)}$ complexity (which is quite serviceable),
-but the hidden constant factors.
-
-To make calculations explicit, we may combine \eqref{eq:rbound}
-with the following bounds for the Bessel function $I_1(x)$, accurate when $x \to \infty$ and $x \to 0$ respectively
-(obtained from the asymptotic expansion and the Taylor series at $x = 0$).
+The bound \eqref{eq:rbound} rests on three ingredients
+\cite[Section~5.1]{Brisebarre2005}: the Weil bound in Estermann's form
+\cite{Estermann1961},
+\[
+|S(a,b;k)| \le \sigma_0(k)\gcd(a,b,k)^{1/2}k^{1/2},
+\]
+where $\sigma_0(k)$ is the number of divisors of $k$; the bound
+$\sigma_0(k) \le 9k^{1/4}$; and the triangle inequality for the tail.
+Combining \eqref{eq:rbound} with the following bounds for $I_1$ (from the
+asymptotic expansion and the Taylor series at $0$):
 
 \begin{lemma}
 For $x > 0$, $I_1(x) < e^x / \sqrt{2 \pi x}$.
@@ -246,49 +226,37 @@ For $x > 0$, $I_1(x) < e^x / \sqrt{2 \pi x}$.
 \end{lemma}
 
 \begin{lemma}
-For $0 < x < 0.1$, $I_1(x) < 0.501x$.
+For $0 < x < 4$, $I_1(x) < \tfrac{x}{2}(1 + \tfrac{x^2}{4})$; for
+$0 < x < 0.1$, $I_1(x) < 0.501x$.
 \label{lem:bessel0}
 \end{lemma}
 
-A direct calculation using Lemma~\ref{lem:bessel0} gives, for instance:
+\begin{proof}
+$I_1(x) = \frac{x}{2}\sum_{k \ge 0} u^k/(k!(k+1)!)$ with $u = x^2/4$, and
+for $u < 4$ the series is below $1 + u$, since $u/2 > \sum_{k \ge 2}
+u^k/(k!(k+1)!)$ there.  For $x < 0.1$ the series is below
+$1 + u/2 + u^2 < 1.002$.
+\end{proof}
+
+A direct calculation gives:
 
 \begin{theorem}
 If $N \ge \max(C_0, C_1 \sqrt{n})$ where $C_0 = 6.7 \cdot 10^{13}$ and $C_1 = 40 \pi$, then $|R_N(n)| \le 0.499$.
 \end{theorem}
 
-This shows that $\Theta(n^{0.5})$ terms are sufficient to determine $c_n$ (as needed
-in the proof of Theorem~\ref{thm:complexity}), noting that
-bounding the truncation error by $0.499$ gives some wiggle room
-for floating-point error in the approximation of the sum.
-
-The constant $C_0$ makes the method virtually useless, as we would
-have to perform some $C_0^2 \approx 10^{26}$ operations
-to compute any $c_n$.
-The constants $C_0$ and $C_1$ in this theorem are not optimal,
-but $C_0$ cannot be brought below $16 \cdot (12 \pi)^8 \approx 6.53 \cdot 10^{13}$
-using the bound \eqref{eq:rbound} (without a corresponding pessimistic increase of $C_1$).
-Rademacher, working with a somewhat worse error bound than
-\eqref{eq:rbound}, similarly concluded:
-
-\begin{quotation}
-``Unfortunately, the convergence of [...] is rather slow, so that we should need quite a number of
-terms in order to get an error which is safely less than $1/2$.''
-\end{quotation}
-
-How slow is the convergence really? We can run some experiments to get an idea.
-Figure~\ref{fig:errplot} compares the actual rate of convergence of
-the Petersson-Rademacher series with the bound \eqref{eq:rbound}.
-It turns out that the bound is quite pessimistic,
-and if we cut off the summation heuristically,
-the computation becomes practical.
-However, simply stopping when the partial sum seems to be
-very close to an integer is dangerous. The erratic nature of the terms
-(clearly visible in the figure, and observed in similar
-contexts by other authors, e.g.~\cite{McLaughlin2012})
-means that the sum can stabilize within $\varepsilon$ of an integer
-for rather small $\varepsilon$ and remain there through many consecutive terms before suddenly
-making a large jump. We could probably find a good empirical fit
-for the true error, but we prefer a rigorous analysis.
+This shows that $\Theta(\sqrt n)$ terms suffice (as used in
+Theorem~\ref{thm:complexity}), but the constant $C_0$ makes the method
+useless as it stands: about $C_0^2 \approx 10^{26}$ operations would be
+needed for any $c_n$.  $C_0$ cannot be brought below
+$16 \cdot (12 \pi)^8 \approx 6.53 \cdot 10^{13}$ with \eqref{eq:rbound}
+without a corresponding increase of $C_1$.  The term $N^{3/4}$ comes from
+summing $\sigma_0(k) k^{-3/2}$ with $\sigma_0(k) \le 9k^{1/4}$; estimating
+$\sigma_0(k)$ by its average $\log k$ would give $C_0 \approx 3 \cdot
+10^7$, still impractical.  Figure~\ref{fig:errplot} shows that the true
+error is far smaller than \eqref{eq:rbound}, but erratic: the partial sums
+can stay within a small distance of an integer over many terms before
+jumping (as observed in similar contexts, e.g.~\cite{McLaughlin2012}), so a
+heuristic stopping rule is not safe.
 
 \begin{figure}[h]
 \centering
@@ -297,79 +265,55 @@ for the true error, but we prefer a rigorous analysis.
 \label{fig:errplot}
 \end{figure}
 
-This brings us to the question of how \eqref{eq:rbound} can be
-improved.
-The ingredients in the derivation of this bound are \cite[Section 5.1]{Brisebarre2005}:
+A useful bound would need cancellation in sums of Kloosterman sums, which
+is what the Linnik--Selberg conjecture predicts:
+$\sum_{k \le X} S(m,n;k)/k \ll_{\varepsilon} (|mn|X)^{\varepsilon}$.
+The known results do not help here, for two reasons.
 \begin{itemize}
-\item The Weil bound $|S(a,b;k)| \le \sqrt{\sigma_0(k)} \sqrt{\gcd(a,b,k)} \sqrt{k}$.
-\item The bound $\sigma_0(k) \le 9k^{1/4}$ for the number of divisors of $k$.
-\item Bounding the sum of terms in \eqref{eq:radseries} by a sum of absolute values of the terms.
+\item \emph{The sign.}  The series \eqref{eq:radseries} involves
+$S(n,-1;k)$, with arguments of opposite sign.  Sarnak and Tsimerman
+\cite{sarnak2009linnik} prove bounds uniform in $m$, $n$ for $mn > 0$.  For
+$mn < 0$, Kiral \cite{Kiral2016} proves, with $\theta = 7/64$,
+\[
+\sum_{\ell \le X} \frac{S(m,-n;\ell)}{\ell} \ll_\varepsilon
+X^{1/6+\varepsilon}\bigl(\gcd(m,n)^\varepsilon + (mn)^\theta\bigr)
++ X^{\varepsilon}(mn)^{1/4+\varepsilon}.
+\]
+In our case the product of the arguments is $n$ and the relevant range is
+$X \asymp \sqrt n$ (the terms with $k \gg \sqrt n$ are those for which the
+Bessel factor $I_1(4\pi\sqrt n/k) \approx 2\pi\sqrt n/k$ is no longer
+exponentially large).  The second term is then $n^{1/4+\varepsilon} \asymp
+X^{1/2+2\varepsilon}$, which is what the Weil bound gives for the sum of
+absolute values, $\sum_{k \le X}\sigma_0(k)k^{-1/2} \asymp X^{1/2}\log X$.
+So even the exponent gives nothing in this range.
+\item \emph{Explicit constants.}  All these results are of the form
+$\ll_\varepsilon$ with inexplicit implied constants, which cannot be used
+in a rigorous computation.  Explicit versions exist in related settings,
+for instance for sums of Kloosterman sums of half-integral weight, which
+have been used to bound the error in the asymptotics of the smallest parts
+function \cite{Gonzalez2022}; we know of none for $S(m,-n;k)$ that is
+uniform in $n$.
 \end{itemize}
+We therefore leave sharp bounds for $R_N(n)$ as an open problem
+(Section~\ref{sec:future}), and instead change the problem so that
+\eqref{eq:rbound} becomes sufficient.
 
-The bound $\sigma_0(k) \le 9k^{1/4}$ is not optimal.
-However, this bound is quite reasonable over the relevant non-asymptotic range of $k$.
-If we could estimate $\sigma_0(k)$ by its \emph{average}
-value $\log(k)$, and show that the deviations
-from the average give a negligible contribution,
-we would get a constant $C_0$ around
-$3 \cdot 10^7$, which is much better but still rather impractical
-for computations.
+\section{The hybrid algorithm}\label{sec:hybrid}
 
-It therefore seems that a useful error bound
-will require a much more involved analysis of cancellation in
-sums of Kloosterman sums.
-This is a well-studied problem~\cite{sarnak2009linnik},
-but it appears that all published results stronger than
-the Weil bound
-are asymptotic without explicit constants.
-We leave it as an open problem to prove sharp bounds for $R_N(n)$.
+Suppose $c_n$ is known modulo some integer $M$, say $r = c_n \bmod M$ with
+$0 \le r < M$.  Then $c_n = M \cdot (c_n - r)/M + r$, and the integer
+$(c_n - r)/M$ can be computed from \eqref{eq:radseries} as soon as
+$|R_N(n)| < M/2$ (with a margin for rounding errors).  For $M \ge 2^{10}$,
+say, the bound \eqref{eq:rbound} is needed only for $N$ at which the
+Bessel argument $4\pi\sqrt n/N$ is still of moderate size, where the
+factor $N^{3/4}$ costs little: at $n = 10^7+19$ and $M \approx 2^{11}$ the
+bound is below $M/2$ after $N = 11904$ terms, where the argument is
+about $3.3$.
 
-\section{Hybrid algorithm}
+\subsection{Residues}
 
-To get around the issues discussed in the previous
-section without sacrificing rigor, we make the following
-modification: instead of computing $c_n$ directly,
-we assume that $c_n$ is known modulo some integer $M$.
-If we denote by $r$ the unique residue of $c_n$ with $0 \le r < M$,
-we have $c_n = M [(c_n - r)/M] + r$.
-We can now compute $(c_n - r) / M$ using \eqref{eq:radseries},
-stopping the summation when the bound for $|R_N(n)|$ is just less than
-$M/2$ instead of $1/2$.
-If we choose $M$ large enough,
-the truncation error is in the exponentially-large domain of the Bessel function (Lemma~\ref{lem:besselexp})
-where the available error bound works well.
-
-For a general index $n$, we can compute the residue of $c_n$ in $\mathbb{Z}/M\mathbb{Z}$
-using the power series \eqref{eq:je4formula}.
-We can either compute a single power series over $\mathbb{Z}/M\mathbb{Z}$
-or choose a composite modulus, say $M = p_1 p_2 \cdots p_k$,
-and compute the value for each $\mathbb{Z}/p_i\mathbb{Z}$
-in order to minimize memory usage.
-If $M$ is bounded, the memory usage will be $n^{1+o(1)}$,
-and the running time will be $n^{1+o(1)}$.
-This is not as good as the Petersson-Rademacher series would be if we had
-an optimal error bound, but it is better than computing $c_n$ using
-power series alone.
-
-The optimal choice of $M$ will depend on the
-implementation-dependent
-relative speeds of the power series arithmetic
-and the numerical calculations for the Petersson-Rademacher series.
-In our experiments, we have obtained the best performance
-with $M$ slightly larger than $2^{10}$ for computing isolated values of $c_n$.
-We get relatively uniform performance with $M$ anywhere between $2^{10}$
-and $2^{20}$ while the running time increases sharply if $M$
-is smaller than~$2^{9}$.
-If we want to compute a range of values of $c_n$, it is more
-efficient to choose a larger $M$, say word-size $M \approx 2^{64}$ (or bigger,
-if sufficient memory is available),
-precomputing the residues $c_{-1},\ldots,c_n$ once
-before using the Petersson-Rademacher series to determine the high bits for each coefficient of interest.
-
-\subsection{Special indices}
-
-When $n$ has special form, we can use known congruences for $c_n$
-to determine a residue. For $a > 1$, we have
+When $n$ is divisible by a small prime, classical congruences give a
+residue for free.  For $a \ge 1$,
 \begin{equation*}
 \begin{matrix}
 c_{2^a m} & \equiv & -2^{3a+8} 3^{a-1} \sigma_7(m) & \pmod {2^{3a+13}}, & \quad m \text{ odd} \\
@@ -378,116 +322,314 @@ c_{5^a m} & \equiv & -5^{a+1} 3^{a-1} m \sigma(m) & \pmod {5^{a+2}} \\
 c_{7^a m} & \equiv & -7^a 5^{a-1} m \sigma_3(m) & \pmod {7^{a+1}} \\
 \end{matrix}
 \end{equation*}
-and there are also congruences modulo 11 and 13~\cite{aas1964congruences,Newman1958}.
-If $n$ is divisible by sufficiently many small primes,
-we can thus immediately construct a residue modulo an~$M$
-that is large enough (say $M > 1000$) to use the Petersson-Rademacher series.
-In that case, we do not need a power series evaluation,
-and the entire computation can be done using $n^{0.5+o(1)}$ memory.
-Indeed, it is sufficient that $n$ is even, since this gives the comfortably
-large $M \ge 65536$.
-If the $M$ obtained from congruences alone is too small, we can amend
-it with a power series computation modulo some larger prime.
+\cite{Lehner1949,aas1964congruences}, and there are also congruences modulo
+$11$ and $13$~\cite{aas1964congruences,Newman1958}.  Already an even $n$
+gives $M \ge 2^{16}$, and $n$ divisible by $3$ gives $M \ge 3^8 > 2^{12}$.
+Then the whole computation takes $n^{1+o(1)}$ time and $n^{1/2+o(1)}$
+memory.  For other $n$, we compute $c_n$ modulo a prime $p \approx 2^{10}$
+by the power series \eqref{eq:je4formula}, which costs $n^{1+o(1)}$ time but
+also $\Theta(n)$ words of memory.
 
-\section{Computations}
-
-We have implemented evaluation of $c_n$ using direct power series
-methods as well as the hybrid algorithm, using Flint~\cite{Har2010}
-for power series and integer operations
-and Arb~\cite{Joh2017} for arbitrary-precision ball arithmetic.
-The following computations were performed on a laptop
-with 16~GB RAM and an Intel i5-4300U CPU.
+The best size of $M$ balances the series against the power series
+(Table~\ref{tab:msize}).  A smaller $M$ needs more terms of the series, and
+below about $2^{9}$ the number of terms grows sharply, because the tail
+bound must then be small where $I_1(x) \approx x/2$ and \eqref{eq:rbound}
+decays only like $N^{-1/4}$.  A larger prime makes the power series slower
+in FLINT (at $n = 10^7+19$, $3.2$~s modulo a $13$-bit prime against
+$5.3$~s modulo a $15$-bit prime and $8$~s modulo a $60$-bit prime), while
+the cost of the series, dominated by the Bessel functions of the first few
+terms, hardly changes.  So $M$ between $2^{10}$ and $2^{13}$ is best.  For
+many values of $n$ it is better to precompute $c_0, \ldots, c_n$ modulo a
+word-size $M$ once, as in Section~\ref{sec:primes}.
 
 \begin{table}
-\begin{center}
-\caption{Time in seconds to compute $c_n$ or $c_{n'}$ where $n'$ = next prime after $n$. PS\ denotes
-the power series method using arithmetic directly in $\mathbb{Z}$. PS2\ denotes the power series method
-using a multimodular approach (conserving memory). NEW denotes the
-hybrid algorithm using a congruence together with the Petersson-Rademacher series.
-The entry (mem) indicates that the computation could not be run on the
-machine due to insufficient memory.}
-\label{tab:timings}
-\renewcommand{\baselinestretch}{1.25}
-\begin{small}
-\begin{tabular}{ c c | c c c | c c } 
-$n$  & Digits in $c_n$ & PS\ ($c_n$) & PS2 ($c_n$) & NEW ($c_n$) & $n'$ & NEW ($c_{n'}$)\\ \hline
-$10^2$ & 53     & 0.00011  & 0.00017    &   0.00033 & $10^2 + 1$ & 0.00087 \\
-$10^3$ & 171    & 0.0068   & 0.015      &   0.0016  & $10^3 + 9$ & 0.0041 \\
-$10^4$ & 543    & 0.33     & 0.96       &   0.0054  & $10^4 + 7$ & 0.027 \\
-$10^5$ & 1722   & 15       & 48         &   0.025   & $10^5 + 3$ & 0.22 \\
-$10^6$ & 5453   & 625      & 2169       &   0.13    & $10^6 + 3$ & 2.5 \\
-$10^7$ & 17253  & (mem)       & $\approx$ $8.2 \cdot 10^4$      &   0.83    & $10^7 + 19\!\!\!\!$ & 32 \\
-$10^8$ & 54569  &          & $\approx$ $3.2\cdot 10^6$           &   6.5     & $10^8 + 7$ & 380 \\
-$10^9$ & 172575 &          & (mem)        &   60      & $10^9 + 7$ & (mem) \\
-$10^{10}$ & 545743  &      &            &   636     & & \\
+\caption{The hybrid algorithm at $n = 10^7+19$ with a residue modulo a
+prime $p > 2^b$, with the skipping of Section~\ref{sec:skip}: time of the
+power series, number of terms $N$ of the series and time of the series, in
+seconds (one thread).}\label{tab:msize}
+\small
+\begin{tabular}{@{}rrrrr@{}}
+\toprule
+$b$ & power series & $N$ & series & total \\
+\midrule
+$8$ & $3.09$ & $39040$ & $1.83$ & $4.92$ \\
+$9$ & $3.22$ & $18880$ & $1.17$ & $4.40$ \\
+$10$ & $3.21$ & $12096$ & $0.96$ & $4.17$ \\
+$12$ & $3.32$ & $7552$ & $0.87$ & $4.19$ \\
+$14$ & $5.32$ & $5696$ & $0.80$ & $6.12$ \\
+$60$ & $8.15$ & $1024$ & $0.57$ & $8.72$ \\
+\bottomrule
 \end{tabular}
-\end{small}
-\end{center}
 \end{table}
 
-\subsection{Large values}
+\subsection{Skipping expensive terms}\label{sec:skip}
 
-As a benchmark (Table~\ref{tab:timings}), we compute $c_n$ for various powers of ten $n = 10^k$
-as well as $c_{n'}$ where $n'$ is the first prime number
-after $10^k$. Powers of ten are numbers of special form
-($n$ being divisible by $2^k 5^k$),
-meaning that the hybrid algorithm can use a congruence,
-skipping the power series evaluation.
-The subsequent prime number $n'$ is of generic form (worst-case input) for the algorithm,
-forcing a power series evaluation to determine a residue.
+The Kloosterman sum $S(n,-1;k)$ costs about $P(k)$ operations, where $P(k)$
+is the largest prime $p \nmid n$ with $p \parallel k$, while most terms of the
+series are far below the tolerance $M/2$.  A referee of an earlier version
+suggested summing the terms $k \le N$ in full and, in a longer range
+$N < k \le N'$, only those with $P(k) \le Q$, bounding the others.  We use
+a variant in which the decision is made term by term.
 
-For comparison purposes, we have implemented two versions of
-the power series algorithm to compute $c_n$: the first
-using arithmetic in $\mathbb{Z}$ and the second
-using arithmetic modulo many small primes to conserve memory
-(which turns out to be roughly three times slower).
-The first power series implementation
-is roughly equivalent to the function \texttt{j\_invariant\_qexp}
-in SageMath~\cite{Sag2020}.
+\begin{lemma}\label{lem:skip}
+Let $k = Pm$ with $P$ prime, $P \nmid mn$, and let $u \equiv P^{-1} \pmod m$.
+Then
+\[
+\left|\frac{2\pi}{\sqrt n}\,\frac{S(n,-1;k)}{k}\,I_1\!\left(\frac{4\pi\sqrt n}{k}\right)\right|
+\le \frac{4\pi\sqrt P}{\sqrt n\,k}\,|S(nu,-u;m)|\,I_1\!\left(\frac{4\pi\sqrt n}{k}\right).
+\]
+\end{lemma}
 
-We see that the hybrid algorithm is faster
-than the power series method already around $n = 10^3$.
-At $n = 10^6$, it is 250 times faster for the generic input
-(prime~$n$) and 4800 times faster
-for the special-form input (power-of-ten $n$).
-The $n^{1+o(1)}$ complexity of the hybrid
-algorithm is apparent in the running times.\footnote{Arb does not presently
-use a quasi-optimal algorithm for the Bessel function $I_1(x)$ at high precision,
-so if we were to continue the table beyond $10^{10}$,
-the timings would likely get worse.}
+\begin{proof}
+By \eqref{eq:twisted} the Kloosterman sum is the product of a sum modulo
+$P$, whose arguments are prime to $P$, and $S(nu,-u;m)$; Weil's bound for
+prime modulus is $2\sqrt P$.
+\end{proof}
 
-\subsection{Prime values}
+The right-hand side costs only the cheap sum $S(nu,-u;m)$.  So, for a set
+$\mathcal{S}$ of skipped terms and any $N'$,
+\[
+\left|c_n - \frac{2\pi}{\sqrt n}\sum_{k \le N',\ k \notin \mathcal{S}} \frac{S(n,-1;k)}{k}\,I_1\!\left(\frac{4\pi\sqrt n}{k}\right)\right|
+\le E_1 + E_2,
+\]
+with $E_1$ the sum of the bounds of Lemma~\ref{lem:skip} over $\mathcal{S}$
+and $E_2$ the bound \eqref{eq:rbound} for $R_{N'}(n)$.  The implementation
+first finds the least $K_1$ for which \eqref{eq:rbound} is below $M/4$, and
+skips a term $k$ whenever $P(k) > Q$ (we take $Q = 30$) and its bound is at
+most $M/(4K_1)$, so that $E_1 < M/4$; the summation stops once
+$E_1 + E_2 < M/2$.  In practice $E_1$ stays far below its budget
+($2^{3.3}$ against $M/4 \approx 2^{9}$ at $n = 10^7+19$) and the summation
+stops at about the same $k$ as without skipping.
 
-The plethora of congruences satisfied by $c_n$
-conspire to rule out $c_n$ being a prime number for small $n$,
-but nothing suggests that this pattern must hold
-asymptotically.
-Indeed, while $c_0,\ldots,c_{70}$ are all
-divisible by 2, 3 or 5, the smallest factor of $c_{71}$ is 353.
-
-To search for prime values of $c_n$, we used a single power series
-evaluation
-to compute several $c_n$ simultaneously modulo the primorial
-$M = 2 \cdot 3 \cdot \cdots 47$, which fits in a 64-bit word.
-We then selected the entries with $\gcd(c_n, M) = 1$
-and computed their full values 
-using the hybrid algorithm with $c_n \bmod M$ as precomputed input.
-Prime values of $c_n$ were then identified using a standard probabilistic
-primality test (trial factoring to rule out simple composites
-followed by the BPSW test).
-
-To search up to $n = 2 \cdot 10^7$, the initial power series
-calculation took three minutes. Filtering by $\gcd(c_n, M) = 1$
-left 28971 candidate $c_n$ to compute exactly (around 7 hours) and
-check for primality (around 45 hours).
+The effect is a reduction of the cost of the Kloosterman sums by a factor
+$3$ to $5$, and of the series by a factor $1.4$ to $2$
+(Table~\ref{tab:skip}).  After this, the Bessel functions dominate the cost
+of the series.  When the residue comes from a power series, which costs
+more than the series for generic $n$, the total gain is smaller, about
+$15\%$ at $n = 10^7 + 19$; this is in line with the referee's expectation
+that the saving is at most a logarithmic factor.
 
 \begin{table}
-\begin{center}
+\caption{Cost of the series (one thread) without and with skipping:
+number of terms computed, time of the Kloosterman sums and time of the
+series, in seconds.}\label{tab:skip}
+\small
+\begin{tabular}{@{}rrrrrrrr@{}}
+\toprule
+& & \multicolumn{3}{c}{all terms} & \multicolumn{3}{c}{skipping} \\
+\cmidrule(lr){3-5}\cmidrule(l){6-8}
+$n$ & $\log_2 M$ & terms & Kloost. & series & terms & Kloost. & series \\
+\midrule
+$10^6+3$ & $11$ & $4480$ & $0.21$ & $0.38$ & $2147$ & $0.044$ & $0.17$ \\
+$10^7+19$ & $11$ & $11904$ & $1.22$ & $1.95$ & $5557$ & $0.27$ & $0.95$ \\
+$10^8+11$ & $12.7$ & $19968$ & $3.42$ & $8.10$ & $10756$ & $1.15$ & $5.62$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Kaneko's formula}\label{sec:kaneko}
+
+For $d > 0$ with $d \equiv 0, 3 \pmod 4$, let $\mathcal{Q}_d$ be the set of
+positive definite integral binary quadratic forms $Q = [a,b,c]$ of
+discriminant $b^2 - 4ac = -d$, primitive or not, and define the trace of
+singular moduli
+\[
+t(d) = \sum_{Q \in \mathcal{Q}_d/\mathrm{SL}_2(\Z)} \frac{j(\alpha_Q) - 744}{w_Q},
+\qquad \alpha_Q = \frac{-b + i\sqrt d}{2a},
+\]
+with $w_Q = 3$ if $Q$ is equivalent to a multiple of $[1,1,1]$, $w_Q = 2$ if
+it is equivalent to a multiple of $[1,0,1]$, and $w_Q = 1$ otherwise.  Put
+$t(0) = 2$, $t(-1) = -1$, and $t(d) = 0$ for the other $d$.
+Zagier showed that these are the coefficients of a modular form of weight
+$3/2$ \cite{Zagier2002}, and Kaneko deduced \cite{Kaneko1996} (in this form
+see \cite{MatsusakaOsanai2017}):
+
+\begin{theorem}[Kaneko]
+For $n \ge 1$,
+\begin{equation}
+n c_n = \sum_{r \in \Z} t(n - r^2) + \sum_{r \ge 1 \text{ odd}} \bigl((-1)^n t(4n - r^2) - t(16n - r^2)\bigr).
+\label{eq:kaneko}
+\end{equation}
+\end{theorem}
+
+Baier and Köhler use \eqref{eq:kaneko} together with Zagier's recurrences,
+which determine $t(d)$ for all $d \le 16n$ as integers; this computes all
+of $c_1, \ldots, c_n$ but needs a table of $\Theta(n)$ integers of
+$\Theta(\sqrt n)$ bits.  Murty and Sampath \cite{MurtySampath2016} use
+\eqref{eq:kaneko} to prove the asymptotics of $c_n$.  We evaluate
+\eqref{eq:kaneko} for one $n$ directly, computing each singular modulus
+numerically.
+
+\subsection{The forms}
+
+Each class has one reduced representative: $|b| \le a \le c$, with
+$b \ge 0$ if $|b| = a$ or $a = c$.  A reduced form of discriminant $-d$ has
+$3a^2 \le d$, and its CM value is
+\begin{equation}
+j(\alpha_Q) - 744 = \frac{1}{q} + \sum_{k \ge 1} c_k q^k, \qquad
+q = e^{2\pi i\alpha_Q} = e^{-X} e^{-\pi i b/a}, \quad X = \frac{\pi\sqrt d}{a} \ge \pi\sqrt 3.
+\label{eq:jcm}
+\end{equation}
+The forms $[a, \pm b, c]$ have conjugate values, so each trace is real, and
+only $\operatorname{Re}(1/q) = e^X\cos(\pi b/a)$ and the real part of the
+tail are needed.
+
+The weighted number of classes of discriminant $-d$ is the Hurwitz class
+number $H(d)$, and by the Kronecker--Hurwitz relation
+$\sum_{r \in \Z} H(4n - r^2) = 2\sigma(n) - \lambda(n)$, where
+$\lambda(n) = \sum_{e \mid n}\min(e, n/e)$ \cite{Zagier1975}.  Since
+$Q \mapsto 2Q$ maps the classes of discriminant $-d$ injectively to those of
+$-4d$, $H(d) \le H(4d)$, so the first sum in \eqref{eq:kaneko} involves at
+most $\sum_r H(4n - 4r^2) \le 2\sigma(n)$ classes, the second at most
+$2\sigma(n)$ and the third at most $2\sigma(4n) \le 14\sigma(n)$.  So
+\eqref{eq:kaneko} is a sum over at most $18\sigma(n) + O(1) =
+O(n\log\log n)$ classes.  Their first coefficients satisfy
+$a \le \sqrt{16n/3}$, and for each $a$ there are $O(\sqrt n\,2^{\omega(a)})$
+of them, since each of the $O(\sqrt n)$ discriminants has at most
+$2^{\omega(4a)+1}$ square roots of $-d$ modulo $4a$.
+
+All the forms are found by their first coefficient.  For each $a$, a table
+of the square roots $b \in [0, a]$ of the residues modulo $4a$, built in
+$O(a)$ operations, gives for each discriminant $-d = -(K - r^2)$ the
+$b$ with $b^2 \equiv -d \pmod{4a}$ directly, and the reduction conditions
+pick out the reduced forms.  Updating $r^2 \bmod 4a$ as $r$ advances costs
+$O(1)$ per discriminant.  The total work of the enumeration is
+$O(\sum_a (a + \sqrt n\,2^{\omega(a)})) = O(n\log n)$, and its memory
+$O(\sqrt n)$ words.
+
+\subsection{Evaluation}
+
+The terms of \eqref{eq:jcm} are evaluated as follows.
+\begin{itemize}
+\item The principal part $e^X\cos(\pi b/a)$ is needed to an absolute error
+of about $2^{-8}$, that is, to $X/\log 2 + 8$ bits.  For most forms
+($a$ not small) this fits in a few doubles: the implementation evaluates
+batches of these terms in rigorous ball arithmetic on pairs, triples and
+quadruples of doubles (FLINT's \texttt{dfloat} ball contexts, with
+vectorised $\exp$ and $\cos$).  The others, with up to
+$4\pi\sqrt n/\log 2$ bits, are evaluated in multiple-precision ball
+arithmetic, with $\cos(\pi b/a)$ tabulated once for each $a$.
+\item The tail $\operatorname{Re}\sum_{k \ge 1} c_k q^k$ is below $1000$
+in absolute value, because $|q| \le e^{-\pi\sqrt 3} < 0.0044$.  It is evaluated
+in double precision with the first $24$ coefficients $c_k$, truncated when
+$c_k |q|^k < 2^{-40}$, and accumulated in $128$-bit fixed point.  The error
+per form is below $2^{-35}$ provided the C library's $\exp$, $\cos$ and
+$\sin$ are accurate to within $2^{20}$ units in the last place.  The GNU C
+library aims at errors of a few units, and its test suite flags errors
+above $9$ units \cite{glibc}; for detailed measurements see
+\cite{GIMZ2025}.  This is the only assumption that is not checked by the
+computation.
+\end{itemize}
+The sum of all terms is a ball containing $n c_n$; after division by $n$ it
+must contain a unique integer, which is $c_n$ (otherwise the program
+reports failure, which has not happened).
+
+\begin{theorem}\label{thm:kaneko}
+The integer $c_n$ can be computed from \eqref{eq:kaneko} in
+$O(n \log^{O(1)} n)$ bit operations and $O(\sqrt n \log n)$ bits of memory.
+\end{theorem}
+
+\begin{proof}
+There are $O(n\log\log n)$ classes.  A class with first coefficient $a$
+needs precision $O(\sqrt n/a + \log n)$; with quasi-linear arithmetic and
+elementary functions, its principal part costs $O((\sqrt n/a)
+\log^{O(1)} n)$ plus $O(\log^{O(1)} n)$, and its tail $O(1)$ operations on
+doubles (or, rigorously, on $O(\log n)$-bit balls).  There are
+$O(\sqrt n\, 2^{\omega(a)})$ classes with first coefficient $a$, so the
+principal parts cost
+\[
+O\Bigl(n \log^{O(1)} n \sum_{a \le \sqrt{16 n/3}} \frac{2^{\omega(a)}}{a}\Bigr) = O(n \log^{O(1)} n).
+\]  The memory holds the tables for
+one $a$ ($O(a) = O(\sqrt n)$ words) and a few numbers of $O(\sqrt n)$ bits.
+\end{proof}
+
+In practice about $80\%$ of the time at $n = 10^7$ goes to the classes with
+small $a$, whose principal parts have nearly the size of $n c_n$: each
+discriminant contributes terms $e^{\pi\sqrt d/a}$ up to full precision,
+about $7\sqrt n$ exponentials at high precision in all (against one for
+the Petersson--Rademacher series).  The other classes cost about
+$130$~ns each.  The computation parallelises trivially over $a$.
+
+\begin{remark}
+Unlike the hybrid method, \eqref{eq:kaneko} needs no residue and no
+truncation bound.  It is, however, not a competitor for special $n$, for
+which the hybrid method with a congruence is much faster.  The two methods
+also check each other: their agreement at $n = 10^8 + 7$ and $n = 10^9$ is
+reported in Section~\ref{sec:computations}.
+\end{remark}
+
+\section{Computations}\label{sec:computations}
+
+The implementations use FLINT~\cite{FLINT} for power series, integer and
+ball arithmetic (Arb~\cite{Joh2017} is now part of FLINT).  The timings
+below were measured on two cores of a cloud virtual machine (Intel Xeon,
+$2.1$~GHz, $7$~GB of memory) with FLINT 3.7-dev; timings of the same run
+vary by up to about $40\%$ between sessions.  The earlier version of this
+paper used a laptop with an Intel i5-4300U and 16~GB.
+
+\begin{table}
+\caption{Time in seconds to compute $c_n$ for $n = 10^k$ (special form)
+and $n'$, the next prime after $10^k$ (general form).  PS: power series over
+$\Z$; PSM: power series modulo word-size primes and CRT; Hybrid: the
+algorithm of Section~\ref{sec:hybrid} with skipping, one thread; Kaneko:
+Section~\ref{sec:kaneko}, two threads.  (mem): more than 7~GB of memory.}
+\label{tab:timings}
+\small
+\begin{tabular}{@{}rrrrrrrr@{}}
+\toprule
+$n$ & digits & PS & PSM & Hybrid & $n'$ & Hybrid & Kaneko \\
+\midrule
+$10^3$ & $171$ & $0.01$ & $0.01$ & $0.03$ & $10^3+9$ & $0.01$ & $0.01$ \\
+$10^4$ & $543$ & $0.09$ & $0.10$ & $0.01$ & $10^4+7$ & $0.02$ & $0.01$ \\
+$10^5$ & $1722$ & $3.3$ & $3.6$ & $0.02$ & $10^5+3$ & $0.06$ & $0.04$ \\
+$10^6$ & $5453$ & (mem) & $151$ & $0.08$ & $10^6+3$ & $0.35$ & $0.46$ \\
+$10^7$ & $17253$ & & & $0.51$ & $10^7+19$ & $3.8$ & $9.0$ \\
+$10^8$ & $54569$ & & & $3.7$ & $10^8+7$ & (mem) & $148$ \\
+$10^9$ & $172575$ & & & $34$ & & & \\
+$10^{10}$ & $545743$ & & & $361$ & & & \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:timings} compares the methods.  For $n$ of special form
+the hybrid method with a congruence is by far the fastest, and its memory
+stays below $60$~MB up to $n = 10^{10}$; it is about twice as fast as on
+the laptop used for the first version of this paper (which took $60$~s at
+$10^9$ and $636$~s at $10^{10}$), mainly because of the cheaper Kloosterman
+sums.  For $n$ of general form the hybrid method needs a power series
+modulo a prime: $83$~MB at $10^6+3$ and $860$~MB at $10^7+19$, and it
+exceeds the $7$~GB of the machine at $10^8+7$ (it took $380$~s on the
+laptop with $16$~GB).  Kaneko's formula is about twice as slow as the
+hybrid method at $10^7+19$, but uses $48$~MB there and $39$~MB at
+$10^8+7$.  At $n = 10^9$ it took KANEKO9 on two threads with KANEKOMEM9
+of memory, and its value agrees with the one computed by the hybrid
+method; at $n = 10^8+7$ it agrees with the value computed in 2020 with the
+power series residue.  The power series over $\Z$ ran out of memory at
+$10^6$.  All the values in Table~\ref{tab:timings} agree with those stored
+with the code, which were computed in 2020 by the earlier implementation
+(the hybrid method, with a power series residue for $n$ of general form),
+so the values by Kaneko's formula are checked independently.
+
+\section{Prime values}\label{sec:primes}
+
+The plethora of congruences satisfied by $c_n$ conspire to rule out $c_n$
+being prime for small $n$: while $c_0,\ldots,c_{70}$ are all divisible by
+$2$, $3$ or $5$, the smallest factor of $c_{71}$ is $353$.
+To search for prime values of $c_n$, we computed $c_n$ for all $n \le N$
+simultaneously modulo the primorial $M = 2 \cdot 3 \cdots 47$, which fits in
+a 64-bit word, by one power series.  The entries with $\gcd(c_n, M) = 1$ were
+then computed exactly by the hybrid algorithm with $c_n \bmod M$ as the
+residue, and tested for primality (trial division followed by the BPSW
+test).  With this large $M$ the series needs only a few hundred terms
+(212 at $n = 457871$).  For $N = 2 \cdot 10^7$, the power series took three
+minutes, the $28971$ candidates about seven hours, and the primality tests
+about $45$ hours, on the laptop mentioned above.
+
+\begin{table}
 \caption{All prime values of $c_n$ with $n \le 2 \cdot 10^7$.}
 \label{tab:primes}
-\renewcommand{\baselinestretch}{1.25}
-\begin{small}
-\begin{tabular}{ c | c | c } 
+\small
+\begin{tabular}{ c | c | c }
 $n$  & Digits in $c_n$ & $c_n$ \\ \hline
 457871 & 3689 & $3080163651 \ldots 2714076699$ \\
 685031 & 4513 & $2912989222 \ldots 8765523019$ \\
@@ -497,54 +639,62 @@ $n$  & Digits in $c_n$ & $c_n$ \\ \hline
 11769911 & 18718 & $5971402918 \ldots 6331345197$ \\
 18437999 & 23429 & $4474491259 \ldots 2242965811$ \\
 \end{tabular}
-\end{small}
-\end{center}
 \end{table}
 
-Table~\ref{tab:primes} lists the first prime values of $c_n$.
-At the time of writing, Jeremy Rouse reports having
-certified the primality of $c_{457871}$ using ECPP.
-The remaining numbers are only confirmed as probable primes,
-but the BPSW test has no known counterexamples,
-and we anticipate that ECPP certificates can
-be generated with some months of computation.
-
-Although primes seem to appear sparsely in the sequence $c_n$ (much more sparsely than for the
-partition function $p(n)$, for example), we speculate:
+Jeremy Rouse certified the primality of $c_{457871}$ using ECPP.  The others
+are probable primes by the BPSW test.  Primes seem to appear much more
+sparsely in $c_n$ than in $p(n)$, but we speculate:
 
 \begin{conjecture}
 There are infinitely many $n$ such that $c_n$ is prime.
 \end{conjecture}
 
-With more memory and a large number of cores, the search could easily be extended
-further (at least to $n = 10^9$). The method presented here could also be used
-to investigate other divisibility properties of the numbers $c_n$.
+\section{Generalizations and future work}\label{sec:future}
 
-\section{Generalization}
+The Petersson--Rademacher series generalises to any modular function of
+weight $0$ \cite[Theorem~5.1]{Brisebarre2005}, and similar series exist for
+the coefficients of many modular forms and partition-type sequences
+\cite{sills2010towards}; with the hybrid approach, crude but generally
+applicable truncation bounds suffice.  Kaneko-type formulas exist for the
+Hauptmoduln of levels $2$, $3$ and $5$ \cite{MatsusakaOsanai2017} and for
+other genus-zero functions, and can be evaluated in the same way.  We leave
+three directions open.
 
-The methods discussed here are not specific to the $j$-function.
-The Petersson-Rademacher series can be generalized to
-any modular function of weight 0 (see \cite[Theorem~5.1]{Brisebarre2005}),
-and similar series can be constructed
-for the coefficients of a wide range of modular forms,
-or viewed combinatorially,
-for various partition-type sequences~\cite{sills2010towards}.
-An interesting problem is to automate the efficient
-computation of such coefficients.
-Obtaining tight truncation bounds for Rademacher-type series
-seems difficult at the moment,
-but with the hybrid
-numerical-modular approach, more crude and generally
-applicable bounds can be used.
+\begin{enumerate}
+\item \emph{Explicit cancellation in sums of Kloosterman sums.}  An explicit
+bound of Linnik--Selberg type for $\sum_{k \le X} S(n,-1;k)/k$, uniform in
+$n$, would make the Petersson--Rademacher series usable without a residue,
+and would give $c_n$ in $n^{1+o(1)}$ time and $n^{1/2+o(1)}$ memory with
+much smaller constants than Kaneko's formula.
+\item \emph{Residues with small memory.}  The hybrid method needs only
+$c_n \bmod M$ with $M \approx 2^{10}$.  The traces $t(d)$ in
+\eqref{eq:kaneko} can be reduced modulo a prime $p$, and for the
+discriminants at which $p$ is inert or ramified the CM points reduce to
+supersingular curves over $\mathbb{F}_{p^2}$, where the trace can be
+computed by walks in isogeny graphs with small memory, as has been done
+for the partition function.  The difficulty is that many of the
+discriminants $4n - r^2$ and $16n - r^2$ split at $p$.
+\item \emph{Faster Bessel functions and exponentials.}  After the
+skipping of Section~\ref{sec:skip}, the hybrid method spends most of its
+time in $I_1$ at high precision for the first terms, and the evaluation of
+\eqref{eq:kaneko} in the exponentials for the classes with small $a$.
+\end{enumerate}
 
 \section{Source code}
 
-The author has made all source code and data behind this
-paper publicly available at \url{https://github.com/fredrik-johansson/jfunction}
+The source code and data behind this paper are available at
+\url{https://github.com/fredrik-johansson/jfunction}: \texttt{jseries.c}
+implements the power series and the hybrid method, \texttt{jcoeff.c} the
+evaluation of Kaneko's formula.
+
+\section*{Acknowledgments}
+
+The author thanks the referee of the first version for the suggestions
+of Sections~\ref{sec:rademacher} and~\ref{sec:skip}.  The revised code and
+text were developed with the assistance of Claude, an AI model by
+Anthropic.
 
 \bibliographystyle{plain}
 \bibliography{references}
 
 \end{document}
-
-

@@ -24,17 +24,27 @@ John~H. Conway and Simon~P. Norton.
 \newblock {\em Bulletin of the London Mathematical Society}, 11(3):308--339,
   1979.
 
+\bibitem{Estermann1961}
+T.~Estermann.
+\newblock On {K}loosterman's sum.
+\newblock {\em Mathematika}, 8(1):83--86, 1961.
+
 \bibitem{MO2}
 David Feldman.
 \newblock Does the {F}ourier expansion of the $j$-function have any prime
   coefficients?
 \newblock \url{https://mathoverflow.net/q/377061}, 2020.
 
-\bibitem{Har2010}
-William~B. Hart.
-\newblock Fast library for number theory: An introduction.
-\newblock In {\em Mathematical Software {\textendash} {ICMS} 2010}, pages
-  88--91. Springer Berlin Heidelberg, 2010.
+\bibitem{GIMZ2025}
+Brian Gladman, Vincenzo Innocente, John Mather, and Paul Zimmermann.
+\newblock Accuracy of mathematical functions in single, double, double
+  extended, and quadruple precision, 2025.
+\newblock Preprint, \url{https://hal.science/hal-03141101}.
+
+\bibitem{Gonzalez2022}
+Oscar~E. Gonz\'alez.
+\newblock Effective estimates for the smallest parts function.
+\newblock {\em Journal of Number Theory}, 2022.
 
 \bibitem{OEIS000521}
 OEIS~Foundation Inc.
@@ -47,13 +57,6 @@ Fredrik Johansson.
   formula.
 \newblock {\em LMS Journal of Computation and Mathematics}, 15:341--359, 2012.
 
-\bibitem{Johansson2014thesis}
-Fredrik Johansson.
-\newblock {\em Fast and rigorous computation of special functions to high
-  precision}.
-\newblock PhD thesis, RISC, Johannes Kepler University, Linz, 2014.
-\newblock \url{http://fredrikj.net/thesis/}.
-
 \bibitem{Joh2017}
 Fredrik Johansson.
 \newblock Arb: Efficient arbitrary-precision midpoint-radius interval
@@ -61,11 +64,42 @@ Fredrik Johansson.
 \newblock {\em {IEEE} Transactions on Computers}, 66(8):1281--1292, August
   2017.
 
+\bibitem{Kaneko1996}
+Masanobu Kaneko.
+\newblock The {F}ourier coefficients and the singular moduli of the elliptic
+  modular function $j(\tau)$.
+\newblock {\em Memoirs of the Faculty of Engineering and Design, Kyoto
+  Institute of Technology, Series of Science and Technology}, 44:1--5, 1996.
+
+\bibitem{Kiral2016}
+Eren~Mehmet K{\i}ral.
+\newblock Opposite-sign {K}loosterman sum zeta function.
+\newblock {\em Mathematika}, 62(2):406--429, 2016.
+
 \bibitem{McLaughlin2012}
 James~Mc Laughlin and Scott Parsell.
 \newblock A {Hardy-Ramanujan-Rademacher-type} formula for $(r, s)$-regular
   partitions.
 \newblock {\em The Ramanujan Journal}, 28(2):253--271, April 2012.
+
+\bibitem{Lehner1949}
+Joseph Lehner.
+\newblock Divisibility properties of the {F}ourier coefficients of the modular
+  invariant $j(\tau)$.
+\newblock {\em American Journal of Mathematics}, 71(1):136--148, 1949.
+
+\bibitem{MatsusakaOsanai2017}
+Toshiki Matsusaka and Ryotaro Osanai.
+\newblock Arithmetic formulas for the {F}ourier coefficients of {H}auptmoduln
+  of level 2, 3, and 5.
+\newblock {\em Proceedings of the American Mathematical Society},
+  145(4):1383--1392, 2017.
+
+\bibitem{MurtySampath2016}
+M.~Ram Murty and Kannappan Sampath.
+\newblock On the asymptotic formula for the {F}ourier coefficients of the
+  $j$-function.
+\newblock {\em Kyushu Journal of Mathematics}, 70(1):83--91, 2016.
 
 \bibitem{Newman1958}
 Morris Newman.
@@ -95,16 +129,33 @@ Andrew Sills.
 \newblock Towards an automation of the circle method.
 \newblock {\em Gems in experimental mathematics}, pages 321--338, 2010.
 
-\bibitem{Sag2020}
-{The Sage Developers}.
-\newblock {\em {S}ageMath, the {S}age {M}athematics {S}oftware {S}ystem
-  ({V}ersion 9.0)}, 2020.
-\newblock \url{https://www.sagemath.org}.
+\bibitem{FLINT}
+{The FLINT team}.
+\newblock {FLINT}: {F}ast {L}ibrary for {N}umber {T}heory, 2026.
+\newblock Version 3.7-dev, \url{https://flintlib.org}.
+
+\bibitem{glibc}
+{The GNU C Library}.
+\newblock Errors in math functions.
+\newblock The GNU C Library Reference Manual,
+  \url{https://sourceware.org/glibc/manual/latest/html_node/Errors-in-Math-Functions.html}.
 
 \bibitem{whiteman1945note}
 Albert~Leon Whiteman.
 \newblock A note on {K}loosterman sums.
 \newblock {\em Bulletin of the American Mathematical Society}, 51(6):373--377,
   1945.
+
+\bibitem{Zagier1975}
+Don Zagier.
+\newblock Nombres de classes et formes modulaires de poids 3/2.
+\newblock {\em C. R. Acad. Sci. Paris S\'er. A-B}, 281(21):A883--A886, 1975.
+
+\bibitem{Zagier2002}
+Don Zagier.
+\newblock Traces of singular moduli.
+\newblock In {\em Motives, Polylogarithms and {H}odge Theory, {P}art {I}
+  ({I}rvine, {CA}, 1998)}, volume~3 of {\em Int. Press Lect. Ser.}, pages
+  211--244. Int. Press, Somerville, MA, 2002.
 
 \end{thebibliography}
